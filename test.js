@@ -183,8 +183,12 @@ try {
   await control("start");
   await page.getByText("Start exam").click();
   await page.fill("textarea", "A saved draft");
-  await page.getByText("Next question").tap();
-  await page.locator("nav button").first().tap();
+  assert.equal(await page.locator("textarea").count(), 1);
+  assert.equal(await page.locator("nav button").count(), 0);
+  assert.match(
+    await page.locator(".prompt").innerText(),
+    /4. Develop an Islamic/,
+  );
   assert.equal(await page.inputValue("textarea"), "A saved draft");
   assert.ok(
     await page.evaluate(
@@ -192,7 +196,7 @@ try {
     ),
   );
   await page.screenshot({ path: ".local/writing.png" });
-  console.log("PASS mobile touch navigation");
+  console.log("PASS mobile single essay layout");
 
   const panel = await browser.newPage();
   panel.setDefaultTimeout(24000);
@@ -236,6 +240,74 @@ try {
     { events: [{ n: 6, t: Date.now(), q: 0, text: "locked" }] },
     first,
     409,
+  );
+  await call("roster", null, first, 403);
+  await panel.getByText("Candidate list", { exact: true }).click();
+  await panel.getByText("Add candidate").click();
+  await panel.getByLabel("Name", { exact: true }).fill("New candidate");
+  await panel.getByLabel("Registration code").fill("ua999");
+  await panel.getByText("Save candidate").click();
+  await panel.getByText("UA999", { exact: true }).waitFor();
+  await call(
+    "roster",
+    {
+      action: "edit",
+      previous: "UA999",
+      original: "New candidate",
+      name: "Changed",
+      reg: "UA998",
+    },
+    admin,
+  );
+  await call(
+    "roster",
+    { action: "remove", previous: "UA998", original: "Changed", reg: "UA998" },
+    admin,
+  );
+  const edit = {
+    action: "edit",
+    previous: "1",
+    original: "Test 1",
+    reg: "1",
+    name: "Test One",
+  };
+  await call("roster", { ...edit, reg: "ZZ" }, admin, 409);
+  await call("roster", edit, admin);
+  assert.equal((await call("me", null, first)).student.name, "Test One");
+  await panel.getByText("Refresh list").click();
+  const btn = panel
+    .locator(".row")
+    .filter({ hasText: "Test One" })
+    .getByText("Reset attempt");
+  const prior = (await call("dashboard", null, admin)).rows.find(
+    (a) => a.reg === "1",
+  );
+  const reset = {
+    action: "reset",
+    reg: "1",
+    attemptId: prior.attemptId,
+    confirmed: true,
+  };
+  const old = (await call("me", null, first)).student;
+  panel.once("dialog", (d) => d.dismiss());
+  await btn.click();
+  assert.equal((await call("me", null, first)).student.locked, true);
+  panel.once("dialog", (d) => d.accept());
+  await btn.click();
+  await panel
+    .locator(".row")
+    .filter({ hasText: "Test One" })
+    .getByText("Not joined")
+    .waitFor();
+  await call("me", null, first, 401);
+  const again = await login(1);
+  const clean = (await call("me", null, again)).student;
+  assert.equal(clean.warnings, 0);
+  assert.deepEqual(clean.answers, [""]);
+  await call("save", { draftId: old.draftId, action: "begin" }, again, 401);
+  await call("control", reset, admin, 409);
+  console.log(
+    "PASS roster, reset cancellation, fresh re-entry and stale session rejection",
   );
   const fresh = await login(2);
   assert.equal((await call("me", null, fresh)).pending, true);
@@ -345,6 +417,7 @@ try {
   await page.context().setOffline(false);
   await page.getByText("Exam submitted").waitFor({ timeout: 16000 });
   const result = await call("review?reg=BROWSER", null, admin);
+  await call("control", reset, admin, 403);
   assert.equal(result.answers[0], "Offline before");
   assert.equal(result.original[0], "A saved draft");
   const batch = {

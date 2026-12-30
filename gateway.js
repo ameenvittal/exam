@@ -18,7 +18,7 @@ export function makeGateway(database) {
       let stage = "request";
       try {
         if (
-          !/^\/api\/(info|login|me|save|dashboard|review|control|signal|admin-login)$/.test(
+          !/^\/api\/(info|login|me|save|dashboard|roster|review|control|signal|admin-login)$/.test(
             path,
           )
         )

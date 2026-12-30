@@ -26,13 +26,17 @@ Use Node.js 24, npm ci and a private .env. Both development commands serve http:
 - npm run connected uses the database in .env, including real student records. Avoid a second local instance connected to production during a real exam.
 - npm start serves a prebuilt application using the supplied environment and ORIGIN.
 
-Replace the sample paper in paper.json before launch. Set a new unique paper ID whenever the paper changes or a new sitting is required. Restarting does not reset a sitting. Limit each answer to 30,000 UTF-16 units and the combined JSON answers to 1.8 MB.
+The elimination round uses a single four-part essay in paper.json. Finish the practice sitting before switching deployments. Set a new unique paper ID whenever the paper changes or a new sitting is required. Restarting does not reset a sitting. Limit each answer to 30,000 UTF-16 units and the combined JSON answers to 1.8 MB.
 
 ## Candidate registration
 
 Student login takes a registration code and shared exam code. The name comes from the private rosters collection. An unknown registration code cannot create an attempt. Access codes are case insensitive, the exam code is case sensitive.
 
-For each new paper ID, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the public directory or the Vercel build. Local practice mode can import the private text file into its own database.
+The elimination round copies the practice-01 roster once if it has no roster yet. Attempts stay separate. Check the list in /admin before starting. Under Candidate list, search, add, edit or remove candidates. A joined candidate’s name can be corrected without losing work. Changing their code or removing them requires resetting their attempt first.
+
+Reset attempt asks for confirmation and permanently clears that attempt, including submitted work, warnings and device approvals. The registration remains available for fresh sign-in. The admin action log remains. Ending the exam disables roster edits and resets.
+
+For a new paper without a roster, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the public directory or the Vercel build. Local practice mode can import the private text file into its own database.
 
 ## Tests
 

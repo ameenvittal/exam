@@ -31,11 +31,9 @@ async function api(path: string, body?: any) {
         }
       : { signal: AbortSignal.timeout(15000) },
   );
-  const d = await r
-    .json()
-    .catch(() => ({
-      error: "The exam service did not return a valid response.",
-    }));
+  const d = await r.json().catch(() => ({
+    error: "The exam service did not return a valid response.",
+  }));
   if (!r.ok)
     throw Object.assign(Error(d.error || "Request failed"), {
       status: r.status,
@@ -362,6 +360,7 @@ function Student({ init }: { init: any }) {
         const more = batch.length < s.events.length;
         d = await api("save", {
           compact: true,
+          draftId: a.draftId,
           events: batch,
           action: more ? "" : action,
           flags: s.flags,
@@ -398,9 +397,12 @@ function Student({ init }: { init: any }) {
       }
       if (d) {
         d = { ...s.data, ...d };
-        if (!d.student || d.student.generation !== a.generation) {
-          location.reload();
-          return;
+        if (
+          !d.student ||
+          d.student.generation !== a.generation ||
+          d.student.draftId !== a.draftId
+        ) {
+          throw Error("Session unavailable");
         }
         s.clock = d.now - performance.now();
         if (!d.student.locked && !s.events.length) s.localLock = false;
@@ -421,6 +423,11 @@ function Student({ init }: { init: any }) {
       }
     } catch (e: any) {
       if (e.message.includes("Session unavailable")) {
+        s.ready = false;
+        s.events = [];
+        s.paused = false;
+        await s.queue;
+        await del(key).catch(() => {});
         location.reload();
         return;
       }
@@ -517,7 +524,7 @@ function Student({ init }: { init: any }) {
       if (
         !s.sending &&
         navigator.onLine &&
-        (s.events.length || s.dirty || s.data.student.status !== "submitted")
+        (s.events.length || s.dirty || s.data.phase !== "ended")
       )
         sync("", true);
     }, 5000);
@@ -599,7 +606,7 @@ function Student({ init }: { init: any }) {
           </section>
         ) : !writing || !data.questions ? (
           <section className="card">
-            <small>{data.count} LONG-ANSWER QUESTIONS</small>
+            <small>{data.count} LONG-ANSWER QUESTION</small>
             <h2>{data.title}</h2>
             <h3>Before you begin</h3>
             <ol>
@@ -627,17 +634,19 @@ function Student({ init }: { init: any }) {
               </span>
             </div>
             <section className="card">
-              <nav>
-                {answers.map((_, i) => (
-                  <button
-                    key={i}
-                    className={q === i ? "" : "light"}
-                    onClick={() => pick(i)}
-                  >
-                    {i + 1}
-                  </button>
-                ))}
-              </nav>
+              {answers.length > 1 && (
+                <nav>
+                  {answers.map((_, i) => (
+                    <button
+                      key={i}
+                      className={q === i ? "" : "light"}
+                      onClick={() => pick(i)}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </nav>
+              )}
               <h3>Question {q + 1}</h3>
               <p className="prompt">{data.questions[q]}</p>
               <textarea
@@ -684,7 +693,7 @@ function Student({ init }: { init: any }) {
                     onClick={async () => {
                       if (
                         confirm(
-                          "Submit all answers? You cannot edit after submitting.",
+                          "Submit your essay? You cannot edit after submitting.",
                         )
                       ) {
                         s.finalizing = true;
@@ -706,6 +715,164 @@ function Student({ init }: { init: any }) {
     </>
   );
 }
+function Roster({ rows, closed, reload, reset }: any) {
+  const [people, setPeople] = useState<any[]>(),
+    [form, setForm] = useState<any>(),
+    [query, search] = useState(""),
+    [error, fail] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function refresh() {
+    try {
+      setPeople((await api("roster")).candidates);
+      fail("");
+    } catch (e: any) {
+      fail(e.message);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+  }, []);
+  async function save(body: any) {
+    setBusy(true);
+    try {
+      await api("roster", body);
+      setForm(null);
+      search("");
+      await Promise.all([refresh(), reload()]);
+    } catch (e: any) {
+      fail(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const used = rows.some((a: any) => a.reg === form?.previous);
+  return (
+    <div className="roster">
+      <h3>Candidate list {people && "(" + people.length + ")"}</h3>
+      {error && <p role="alert">{error}</p>}
+      {form && !closed ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(form);
+          }}
+        >
+          <label>
+            Name
+            <input
+              required
+              maxLength={100}
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </label>
+          <label>
+            Registration code
+            <input
+              required
+              disabled={used}
+              maxLength={48}
+              pattern="[A-Z0-9_\-]+"
+              value={form.reg}
+              onChange={(e) =>
+                setForm({ ...form, reg: e.target.value.toUpperCase() })
+              }
+            />
+          </label>
+          {used && <p>Reset the attempt before changing this code.</p>}
+          <div className="actions">
+            <button disabled={busy}>Save candidate</button>
+            <button
+              type="button"
+              className="light"
+              disabled={busy}
+              onClick={() => {
+                setForm(null);
+                fail("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <input
+            type="search"
+            placeholder="Search by name or code"
+            aria-label="Search candidates"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <div className="actions">
+            {!closed && (
+              <button
+                onClick={() => setForm({ action: "add", name: "", reg: "" })}
+              >
+                Add candidate
+              </button>
+            )}
+            <button className="light" onClick={refresh}>
+              Refresh list
+            </button>
+          </div>
+          {people
+            ?.filter((c) =>
+              (c.name + " " + c.reg)
+                .toLowerCase()
+                .includes(query.trim().toLowerCase()),
+            )
+            .map(({ name, reg }) => {
+              const a = rows.find((r: any) => r.reg === reg);
+              const original = { previous: reg, original: name, reg, name };
+              return (
+                <div className="row" key={reg}>
+                  <b>{name}</b>
+                  <span>{reg}</span>
+                  <span>{a ? a.status : "Not joined"}</span>
+                  {!closed && (
+                    <div className="actions">
+                      <button
+                        className="light"
+                        onClick={() => setForm({ ...original, action: "edit" })}
+                      >
+                        Edit
+                      </button>
+                      {a ? (
+                        <button className="light" onClick={() => reset(a)}>
+                          Reset attempt
+                        </button>
+                      ) : (
+                        <button
+                          className="light"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Remove " +
+                                  name +
+                                  " (" +
+                                  reg +
+                                  ") from the candidate list?",
+                              )
+                            )
+                              void save({ ...original, action: "remove" });
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Dashboard({ init }: { init: any }) {
   const [d, setD] = useState(init),
     [detail, show] = useState<any>(),
@@ -753,6 +920,31 @@ function Dashboard({ init }: { init: any }) {
     }
   }
   const rows: any[] = d.rows;
+  const [list, setList] = useState(false);
+  async function reset(a: any) {
+    if (
+      !confirm(
+        "Reset " +
+          a.name +
+          " (" +
+          a.reg +
+          ")? This permanently deletes their answers, submission, warnings, locks and device access. They stay on the candidate list and can sign in again. This cannot be undone.",
+      )
+    )
+      return;
+    try {
+      await api("control", {
+        action: "reset",
+        reg: a.reg,
+        attemptId: a.attemptId,
+        confirmed: true,
+      });
+      if (watching === a.reg) watch("");
+      await reload();
+    } catch (e: any) {
+      alert(e.message);
+    }
+  }
   return (
     <>
       <Header>
@@ -792,7 +984,7 @@ function Dashboard({ init }: { init: any }) {
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="stats">
-          {["Registered", "Online", "Locked", "Submitted"].map((l, i) => (
+          {["Joined", "Online", "Locked", "Submitted"].map((l, i) => (
             <div key={l}>
               {l}
               <strong>
@@ -840,84 +1032,113 @@ function Dashboard({ init }: { init: any }) {
           </section>
         )}
         <section className="table">
-          <h3>Candidates</h3>
-          {!rows.length ? (
-            <p>Candidates will appear here when they sign in.</p>
+          <div className="actions">
+            <button
+              className={list ? "light" : ""}
+              onClick={() => setList(false)}
+            >
+              Attempts
+            </button>
+            <button
+              className={list ? "" : "light"}
+              onClick={() => setList(true)}
+            >
+              Candidate list
+            </button>
+          </div>
+          {list ? (
+            <Roster
+              rows={rows}
+              closed={d.phase === "ended"}
+              reload={reload}
+              reset={reset}
+            />
           ) : (
-            rows.map((a) => (
-              <div className="row" key={a.reg}>
-                <div>
-                  <b>{a.name}</b>
-                  <p>{a.reg}</p>
-                </div>
-                <div>
-                  {a.online ? "● Online" : "Offline"} · {a.status}
-                  <p>Saved {time(a.saved)}</p>
-                </div>
-                <div>
-                  {a.warnings} warnings{a.locked && " · Locked"}
-                  {a.late && " · Late sync"}
-                  {a.flags.camera && " · Camera unavailable"}
-                  {a.flags.fullscreen && " · No fullscreen"}
-                </div>
-                <div className="actions">
-                  {a.request && (
-                    <>
-                      Request from {a.request}
-                      <button onClick={() => control("transfer", a.reg)}>
-                        Approve device
-                      </button>
+            <>
+              {!rows.length ? (
+                <p>Candidates will appear here when they sign in.</p>
+              ) : (
+                rows.map((a) => (
+                  <div className="row" key={a.reg}>
+                    <div>
+                      <b>{a.name}</b>
+                      <p>{a.reg}</p>
+                    </div>
+                    <div>
+                      {a.online ? "● Online" : "Offline"} · {a.status}
+                      <p>Saved {time(a.saved)}</p>
+                    </div>
+                    <div>
+                      {a.warnings} warnings{a.locked && " · Locked"}
+                      {a.late && " · Late sync"}
+                      {a.flags.camera && " · Camera unavailable"}
+                      {a.flags.fullscreen && " · No fullscreen"}
+                    </div>
+                    <div className="actions">
+                      {a.request && (
+                        <>
+                          Request from {a.request}
+                          <button onClick={() => control("transfer", a.reg)}>
+                            Approve device
+                          </button>
+                          <button
+                            className="light"
+                            onClick={() => control("deny", a.reg)}
+                          >
+                            Deny
+                          </button>
+                        </>
+                      )}
+                      {a.locked && a.status !== "submitted" && (
+                        <button onClick={() => control("unlock", a.reg)}>
+                          <Unlock />
+                          Unlock
+                        </button>
+                      )}
+                      {a.online &&
+                        a.cameraReady &&
+                        d.camera &&
+                        a.status === "writing" && (
+                          <button
+                            className="light"
+                            onClick={() => {
+                              watch(a.reg);
+                              control("watch", a.reg);
+                              window.scrollTo(0, 0);
+                            }}
+                          >
+                            <Video />
+                            View
+                          </button>
+                        )}
                       <button
                         className="light"
-                        onClick={() => control("deny", a.reg)}
-                      >
-                        Deny
-                      </button>
-                    </>
-                  )}
-                  {a.locked && a.status !== "submitted" && (
-                    <button onClick={() => control("unlock", a.reg)}>
-                      <Unlock />
-                      Unlock
-                    </button>
-                  )}
-                  {a.online &&
-                    a.cameraReady &&
-                    d.camera &&
-                    a.status === "writing" && (
-                      <button
-                        className="light"
-                        onClick={() => {
-                          watch(a.reg);
-                          control("watch", a.reg);
-                          window.scrollTo(0, 0);
+                        onClick={async () => {
+                          try {
+                            show({
+                              ...(await api(
+                                "review?reg=" + encodeURIComponent(a.reg),
+                              )),
+                              name: a.name,
+                            });
+                          } catch (e: any) {
+                            fail(e.message);
+                          }
                         }}
                       >
-                        <Video />
-                        View
+                        Review
                       </button>
-                    )}
-                  <button
-                    className="light"
-                    onClick={async () => {
-                      try {
-                        show({
-                          ...(await api(
-                            "review?reg=" + encodeURIComponent(a.reg),
-                          )),
-                          name: a.name,
-                        });
-                      } catch (e: any) {
-                        fail(e.message);
-                      }
-                    }}
-                  >
-                    Review
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
+                      {d.phase !== "ended" && (
+                        <button className="light" onClick={() => reset(a)}>
+                          Reset attempt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </>
+          )}{" "}
         </section>
         {detail && (
           <div className="overlay">
@@ -936,7 +1157,7 @@ function Dashboard({ init }: { init: any }) {
               ))}
               {detail.answers?.map((x: string, i: number) => (
                 <article key={i}>
-                  <h3>{detail.questions[i]}</h3>
+                  <p className="prompt">{detail.questions[i]}</p>
                   <p className="answer">{x || "No answer"}</p>
                   {detail.original && (
                     <details>

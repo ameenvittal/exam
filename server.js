@@ -1,5 +1,5 @@
 import { cloudflareIce } from "./relay.js";
-import { MongoClient } from "mongodb";
+import { MongoClient, ObjectId } from "mongodb";
 
 import {
   randomBytes,
@@ -235,12 +235,114 @@ export async function start({ database } = {}) {
       session(res, "admin", value);
       return { ok: true };
     });
+    const rosters = db.collection("rosters");
+    if (
+      id === "ulul-albab-4-elimination" &&
+      !(await rosters.findOne({ _id: id }, { projection: { _id: 1 } }))
+    ) {
+      const previous = await rosters.findOne({ _id: "practice-01" });
+      if (previous)
+        await rosters.updateOne(
+          { _id: id },
+          { $setOnInsert: { candidates: previous.candidates } },
+          { upsert: true },
+        );
+    }
+    const validReg = (value) =>
+      typeof value === "string" && /^[A-Z0-9_-]{1,48}$/.test(value);
+    app.get("/api/roster", async (req) => {
+      authorize(req, await state());
+      const roster = await rosters.findOne({ _id: id });
+      return {
+        candidates: Object.entries(roster?.candidates ?? {})
+          .map(([reg, name]) => ({ reg, name }))
+          .sort((a, b) => a.reg.localeCompare(b.reg, "en", { numeric: true })),
+      };
+    });
+    app.post("/api/roster", async (req) => {
+      authorize(req, await state());
+      const { action, reg, name, previous, original } = req.body;
+      check(
+        ["add", "edit", "remove"].includes(action) && validReg(reg),
+        "Use letters, numbers, hyphens or underscores for the registration code.",
+        400,
+      );
+      const adding = action === "add",
+        removing = action === "remove";
+      if (!adding)
+        check(
+          validReg(previous) &&
+            typeof original === "string" &&
+            (!removing || reg === previous),
+          "Invalid candidate",
+          400,
+        );
+      if (!removing)
+        check(
+          typeof name === "string" &&
+            name.trim().length > 0 &&
+            name.length <= 100,
+          "Enter the candidate name.",
+          400,
+        );
+      await mongo.withSession((session) =>
+        session.withTransaction(async () => {
+          const auth = await exams.updateOne(
+            { ...adminFilter(req), phase: { $ne: "ended" } },
+            { $push: audit("roster-" + action, reg) },
+            { session },
+          );
+          check(
+            auth.matchedCount,
+            "The exam is closed or your session expired.",
+          );
+          const doc = await rosters.findOne({ _id: id }, { session });
+          const list = doc?.candidates ?? {};
+          if (!adding)
+            check(
+              list[previous] === original,
+              "Roster changed. Refresh and try again.",
+              409,
+            );
+          if (adding || reg !== previous)
+            check(
+              !Object.hasOwn(list, reg),
+              "That registration code is already in use.",
+              409,
+            );
+          const used = await attempts.findOne(
+            { exam: id, reg: { $in: adding ? [reg] : [previous, reg] } },
+            { session, projection: { _id: 1 } },
+          );
+          if (used)
+            check(
+              !adding && !removing && reg === previous,
+              "Reset this candidate’s attempt before changing or removing the code.",
+              409,
+            );
+          if (!adding) delete list[previous];
+          if (!removing) list[reg] = name.trim();
+          await rosters.updateOne(
+            { _id: id },
+            { $set: { candidates: list } },
+            { session, upsert: true },
+          );
+          if (used)
+            await attempts.updateOne(
+              { _id: used._id },
+              { $set: { name: name.trim() } },
+              { session },
+            );
+        }),
+      );
+      return { ok: true };
+    });
     app.post("/api/login", async (req, res) => {
       const { reg, code } = req.body;
       const key = typeof reg === "string" ? reg.trim().toUpperCase() : "";
       const correctCode = typeof code === "string" && equal(code, EXAM_CODE);
       const roster =
-        correctCode && /^[A-Z0-9_-]{1,48}$/.test(key)
+        correctCode && validReg(key)
           ? await db
               .collection("rosters")
               .findOne(
@@ -274,6 +376,7 @@ export async function start({ database } = {}) {
         const r = await attempts.updateOne(
           {
             ...filter,
+            _id: a._id,
             status: { $ne: "submitted" },
             $or: [
               { pending: { $exists: false } },
@@ -315,13 +418,20 @@ export async function start({ database } = {}) {
             );
           throw e;
         }
-        if ((await state()).phase === "ended") {
+        const [current, member] = await Promise.all([
+          state(),
+          rosters.findOne(
+            { _id: id, ["candidates." + key]: name },
+            { projection: { _id: 1 } },
+          ),
+        ]);
+        if (current.phase === "ended" || !member) {
           await attempts.deleteOne({
             ...filter,
             status: "ready",
             session: hash(s),
           });
-          check(false, "Exam closed");
+          check(false, "Exam closed or roster changed. Sign in again.");
         }
       }
       session(res, "sid", s);
@@ -408,7 +518,7 @@ export async function start({ database } = {}) {
           { exam: id },
           {
             projection: {
-              _id: 0,
+              _id: 1,
               name: 1,
               reg: 1,
               status: 1,
@@ -436,7 +546,8 @@ export async function start({ database } = {}) {
       return {
         ...publicState(exam),
         view: viewState(exam),
-        rows: rows.map(({ pending, ...a }) => ({
+        rows: rows.map(({ pending, _id, ...a }) => ({
+          attemptId: _id.toString(),
           ...a,
           online: a.seen > Date.now() - 25000,
           cameraReady: exam.camera,
@@ -461,6 +572,43 @@ export async function start({ database } = {}) {
       authorize(req, exam);
       const { action, reg } = req.body;
       check(reg === undefined || (typeof reg === "string" && reg.length <= 48));
+      if (action === "reset") {
+        const { attemptId, confirmed } = req.body;
+        check(
+          validReg(reg) &&
+            confirmed === true &&
+            typeof attemptId === "string" &&
+            /^[a-f0-9]{24}$/.test(attemptId),
+          "Confirm the current attempt.",
+          400,
+        );
+        await mongo.withSession((session) =>
+          session.withTransaction(async () => {
+            const active = await exams.findOneAndUpdate(
+              { ...adminFilter(req), phase: { $ne: "ended" } },
+              { $push: audit("reset", reg) },
+              { session, projection: { view: 1 } },
+            );
+            check(active, "Reset is unavailable after the exam ends.");
+            if (active.view?.reg === reg)
+              await exams.updateOne(
+                { _id: id },
+                { $set: { view: null } },
+                { session },
+              );
+            const result = await attempts.deleteOne(
+              { _id: new ObjectId(attemptId), exam: id, reg },
+              { session },
+            );
+            check(
+              result.deletedCount,
+              "Attempt changed. Refresh and try again.",
+              409,
+            );
+          }),
+        );
+        return { ok: true };
+      }
       if (action === "end") return publicState(await endExam(req));
       const predicate = adminFilter(req);
       const fields = {};
@@ -634,6 +782,12 @@ export async function start({ database } = {}) {
           locked: a.locked,
         };
         const { events = [], action, flags } = req.body;
+        if (req.body.draftId !== undefined)
+          check(
+            req.body.draftId === hash(a.session),
+            "Session unavailable. Sign in again.",
+            401,
+          );
         check(Array.isArray(events) && events.length <= 20000);
         const fields = { seen: Date.now() };
         if (flags)

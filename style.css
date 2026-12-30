@@ -631,3 +631,28 @@ input::placeholder {
     font-size: 9.4vw;
   }
 }
+.roster input {
+  display: block;
+  width: 100%;
+  max-width: 540px;
+  background: white;
+  color: #171417;
+  border: 1px solid #aaa;
+  padding: 12px;
+  margin: 6px 0 16px;
+  font: inherit;
+  border-radius: 8px;
+}
+.roster label,
+.roster input::placeholder {
+  color: #514949;
+}
+.roster .actions {
+  margin-bottom: 10px;
+}
+.roster input:disabled {
+  background: #eee;
+}
+.prompt {
+  line-height: 1.55;
+}
