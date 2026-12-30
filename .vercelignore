@@ -1,0 +1,7 @@
+.local/
+.env*
+node_modules/
+dist/
+test.js
+local.js
+README.md

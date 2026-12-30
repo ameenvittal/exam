@@ -1,0 +1,39 @@
+{
+  "name": "exam",
+  "version": "1.0.0",
+  "description": "",
+  "main": "server.js",
+  "scripts": {
+    "test": "node test.js",
+    "build": "tsc --noEmit && vite build",
+    "start": "node --env-file-if-exists=.env server.js",
+    "local": "npm run build && node --env-file=.env local.js",
+    "test:connected": "node --env-file=.env test.js --connected",
+    "connected": "npm run build && node --env-file=.env local.js --connected"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.10",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.97.0",
+    "mongodb": "^8.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "mongodb-memory-server-core": "^12.1.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "private": true
+}
