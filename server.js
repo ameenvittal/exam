@@ -1054,17 +1054,49 @@ export async function start({ database } = {}) {
               : a.reg === v.reg && a.generation === v.generation),
         );
       }
+      if (req.body.retry === true) {
+        check(!isAdmin);
+        if (v.grid)
+          await feeds.deleteOne({
+            _id: key,
+            failed: { $exists: true, $ne: false },
+          });
+        else
+          await exams.updateOne(
+            { _id: id, "view.key": key, "view.failed": { $exists: true } },
+            {
+              $unset: {
+                "view.failed": "",
+                "view.offer": "",
+                "view.answer": "",
+              },
+            },
+          );
+        return { ok: true };
+      }
+      const reason = [
+        "permission",
+        "missing",
+        "busy",
+        "unsupported",
+        "network",
+        "relay",
+        "stopped",
+        "signal",
+      ].includes(req.body.reason)
+        ? req.body.reason
+        : "network";
       if (description || failed) {
         const field = isAdmin ? "answer" : "offer";
         check(
-          failed === true ||
+          (failed === true && !description) ||
             (description?.type === field &&
               typeof description.sdp === "string" &&
               description.sdp.length < 40000),
         );
         if (v.grid) {
           const update = failed
-            ? { failed: true }
+            ? { failed: reason }
             : isAdmin
               ? { answer: description }
               : {
@@ -1098,7 +1130,7 @@ export async function start({ database } = {}) {
           },
           {
             $set: failed
-              ? { "view.failed": true }
+              ? { "view.failed": reason }
               : { ["view." + field]: { type: field, sdp: description.sdp } },
           },
         );
@@ -1114,7 +1146,7 @@ export async function start({ database } = {}) {
           );
         }
       }
-      const ice = [];
+      const ice = [{ urls: "stun:stun.cloudflare.com:3478" }];
       if (TURN_URL && TURN_SECRET) {
         const username = Math.floor(Date.now() / 1000 + 3600) + ":" + token();
         ice.push({
@@ -1163,6 +1195,18 @@ export async function start({ database } = {}) {
         if (flags)
           fields.flags = {
             camera: !!flags.camera,
+            cameraReason: [
+              "permission",
+              "missing",
+              "busy",
+              "unsupported",
+              "network",
+              "relay",
+              "stopped",
+              "signal",
+            ].includes(flags.cameraReason)
+              ? flags.cameraReason
+              : null,
             fullscreen: !!flags.fullscreen,
           };
         if (action !== undefined)

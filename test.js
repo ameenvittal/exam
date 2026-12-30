@@ -230,10 +230,22 @@ try {
     .addCookies([
       { name: "sid", value: students[44].split("=")[1], url: origin },
     ]);
+  await peer.addInitScript(() => {
+    const media = navigator.mediaDevices,
+      original = media.getUserMedia.bind(media);
+    media.getUserMedia = async (...args) => {
+      media.getUserMedia = original;
+      throw new DOMException("Test denied", "NotAllowedError");
+    };
+  });
   await peer.goto(origin);
   await peer.getByText("Start exam").click();
   await peer.waitForSelector("textarea");
   await panel.getByRole("button", { name: "Monitoring" }).click();
+  await peer.getByText("Camera permission blocked", { exact: true }).waitFor();
+  await panel.getByText("Camera permission blocked", { exact: true }).waitFor();
+  await peer.getByText("Retry camera").click();
+  console.log("PASS camera permission diagnosis and retry control");
   await panel.waitForFunction(
     () =>
       Array.from(document.querySelectorAll(".tile video")).filter(

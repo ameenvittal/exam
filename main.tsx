@@ -174,7 +174,21 @@ function Login({ admin }: { admin: boolean }) {
 
 // WebRTC carries video. Short-lived MongoDB offers allow either peer
 // to reconnect through any Vercel function instance.
-function useCamera(view: any, flag: () => void, admin = false) {
+function cameraReason(code: any) {
+  const labels: Record<string, string> = {
+    permission: "Camera permission blocked",
+    missing: "No camera found",
+    busy: "Camera busy or inaccessible",
+    unsupported: "Camera unsupported in this browser",
+    network: "Video connection failed",
+    relay: "Direct connection failed · TURN unavailable",
+    stopped: "Camera stopped",
+    signal: "Video setup failed",
+  };
+  return labels[code] || "Camera unavailable";
+}
+function useCamera(view: any, flag: (reason: string) => void, admin = false) {
+  const [issue, report] = useState("");
   const [direct, setDirect] = useState(false);
   const [live, setLive] = useState(false),
     video = useRef<HTMLVideoElement>(null);
@@ -188,8 +202,11 @@ function useCamera(view: any, flag: () => void, admin = false) {
   }, [view]);
   useEffect(() => {
     setLive(false);
+    report("");
+    setDirect(false);
     if (!key || failed || (admin && !description)) return;
-    let closed = false,
+    let noRelay = false,
+      closed = false,
       media: MediaStream | undefined,
       p: RTCPeerConnection | undefined;
     const signal = (body: any) =>
@@ -208,11 +225,12 @@ function useCamera(view: any, flag: () => void, admin = false) {
       setLive(false);
       if (video.current) video.current.srcObject = null;
     }
-    function failure() {
+    function failure(reason: string) {
       if (closed) return;
       close();
-      flag();
-      signal({ failed: true }).catch(() => {});
+      report(reason);
+      flag(reason);
+      signal({ failed: true, reason }).catch(() => {});
     }
     const timer = setInterval(() => {
       if (Date.now() - last.current > 17000) close();
@@ -220,15 +238,16 @@ function useCamera(view: any, flag: () => void, admin = false) {
     async function begin() {
       const { ice } = await signal({});
       if (closed) return;
-      setDirect(
-        !ice.some((entry: RTCIceServer) =>
-          [entry.urls].flat().some((url) => /^turns?:/.test(url)),
-        ),
+      noRelay = !ice.some((entry: RTCIceServer) =>
+        [entry.urls].flat().some((url) => /^turns?:/.test(url)),
       );
+      setDirect(noRelay);
       p = new RTCPeerConnection({ iceServers: ice });
       connection.current = p;
       p.onconnectionstatechange = () => {
-        if (p?.connectionState === "failed") failure();
+        if (p?.connectionState === "failed")
+          failure(noRelay ? "relay" : "network");
+        if (!admin && !closed && p?.connectionState === "connected") flag("");
         if (admin && !closed) setLive(p?.connectionState === "connected");
       };
       if (admin) {
@@ -241,12 +260,14 @@ function useCamera(view: any, flag: () => void, admin = false) {
         await p.setRemoteDescription({ type: "offer", sdp: description });
         await p.setLocalDescription(await p.createAnswer());
       } else {
+        if (!navigator.mediaDevices?.getUserMedia)
+          return failure("unsupported");
         media = await navigator.mediaDevices.getUserMedia({
           video: view.grid
             ? {
                 width: { ideal: 256 },
                 height: { ideal: 144 },
-                frameRate: { ideal: 5, max: 8 },
+                frameRate: { ideal: 5 },
               }
             : { width: { ideal: 480 }, frameRate: { ideal: 12 } },
           audio: false,
@@ -262,10 +283,11 @@ function useCamera(view: any, flag: () => void, admin = false) {
             const params = sender.getParameters();
             if (params.encodings?.length) {
               params.encodings[0].maxBitrate = 100000;
+              params.encodings[0].maxFramerate = 8;
               await sender.setParameters(params).catch(() => {});
             }
           }
-          track.onended = failure;
+          track.onended = () => failure("stopped");
         }
         await p.setLocalDescription(await p.createOffer());
       }
@@ -281,7 +303,16 @@ function useCamera(view: any, flag: () => void, admin = false) {
         });
       if (!closed) await signal({ description: p.localDescription });
     }
-    begin().catch(failure);
+    begin().catch((e: any) => {
+      const causes: Record<string, string> = {
+        NotAllowedError: "permission",
+        SecurityError: "permission",
+        NotFoundError: "missing",
+        NotReadableError: "busy",
+        AbortError: "busy",
+      };
+      failure(causes[e.name] || "signal");
+    });
     return () => {
       clearInterval(timer);
       close();
@@ -295,7 +326,7 @@ function useCamera(view: any, flag: () => void, admin = false) {
         setLive(false);
       });
   }, [key, description]);
-  return { live, video, direct };
+  return { live, video, direct, issue };
 }
 function Header({ children }: { children?: React.ReactNode }) {
   return (
@@ -333,11 +364,16 @@ function Student({ init }: { init: any }) {
   s.data = data;
   const writing = data.phase === "open" && a.status === "writing";
   const locked = a.locked || s.localLock;
-  const { live } = useCamera(writing && data.camera ? data.view : null, () => {
-    s.flags.camera = true;
-    s.dirty = true;
-    sync();
-  });
+  const { live, issue } = useCamera(
+    writing && data.camera ? data.view : null,
+    (reason) => {
+      if (!reason && !s.flags.camera) return;
+      s.flags.camera = !!reason;
+      s.flags.cameraReason = reason;
+      s.dirty = true;
+      sync();
+    },
+  );
   function store() {
     const draft = { events: s.events.slice(), paused: s.paused };
     s.queue = s.queue
@@ -612,6 +648,33 @@ function Student({ init }: { init: any }) {
         </span>
       </Header>
       <main className="student">
+        {writing && data.camera && (data.view?.failed || issue) && (
+          <section className="notice" role="status">
+            <b>{cameraReason(data.view?.failed || issue)}</b>
+            <p>
+              Allow camera access in this browser and close other apps using the
+              camera. You can keep writing.
+            </p>
+            {data.view?.failed && (
+              <button
+                onClick={async () => {
+                  try {
+                    await api("signal", {
+                      key: data.view.key,
+                      role: "student",
+                      retry: true,
+                    });
+                    await sync("", true);
+                  } catch (e: any) {
+                    fail(e.message);
+                  }
+                }}
+              >
+                Retry camera
+              </button>
+            )}
+          </section>
+        )}
         {a.messages?.some((x: any) => x.time > dismissed) && (
           <section className="notice" role="status">
             <b>Message from administrator</b>
@@ -943,17 +1006,19 @@ function Roster({ rows, closed, reload, reset }: any) {
 }
 
 function CameraTile({ person, view }: any) {
-  const { video, live } = useCamera(view, () => {}, true);
+  const { video, live, direct, issue } = useCamera(view, () => {}, true);
   const status =
     person.status !== "writing"
       ? person.status
       : !person.online
         ? "Offline"
-        : view?.failed
-          ? "Camera unavailable"
+        : view?.failed || issue
+          ? cameraReason(view?.failed || issue)
           : live
             ? "Live"
-            : "Connecting…";
+            : direct
+              ? "Connecting · No TURN"
+              : "Connecting…";
   return (
     <article className="tile">
       <video ref={video} muted autoPlay playsInline aria-label={person.name} />
@@ -1255,7 +1320,7 @@ function Dashboard({ init }: { init: any }) {
                 {live
                   ? "Live"
                   : d.view?.failed
-                    ? "Camera unavailable"
+                    ? cameraReason(d.view.failed)
                     : "Waiting for video or permission"}
               </b>
               <button
@@ -1414,7 +1479,9 @@ function Dashboard({ init }: { init: any }) {
                         {a.locked && <span>Locked</span>}
                         {a.adminPaused && <span>Admin pause</span>}
                         {a.late && <span>Late sync</span>}
-                        {a.flags.camera && <span>Camera unavailable</span>}
+                        {a.flags.camera && (
+                          <span>{cameraReason(a.flags.cameraReason)}</span>
+                        )}
                         {a.flags.fullscreen && <span>No fullscreen</span>}
                         {a.request && <span>Device requested</span>}
                         {!a.locked &&
