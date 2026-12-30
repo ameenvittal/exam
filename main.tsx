@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { get, set, del } from "idb-keyval";
 import {
+  Download,
   ArrowRight,
   Hash,
   KeyRound,
@@ -1499,6 +1500,53 @@ function Dashboard({ init }: { init: any }) {
       busy(false);
     }
   }
+  const [exporting, setExporting] = useState("");
+  async function downloadAnswers(selection: any[], archive = false) {
+    if (exporting || !selection.length) return;
+    setExporting(archive ? "zip" : selection[0].attemptId);
+    try {
+      const files: Record<string, Uint8Array> = {};
+      const ids = selection.map((a) => a.attemptId);
+      for (let i = 0; i < ids.length; i += 8) {
+        const batch = await api("export", { ids: ids.slice(i, i + 8) });
+        for (const { reg, name, answers } of batch.files) {
+          const clean = (s: string) =>
+            Array.from(
+              s
+                .normalize("NFC")
+                .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "_")
+                .trim(),
+            )
+              .slice(0, 45)
+              .join("");
+          const filename = reg + " - " + clean(name) + ".txt";
+          files[filename] = new TextEncoder().encode(answers.join("\n\n"));
+        }
+      }
+      const filename = archive
+        ? "Exam answers - " + ids.length + ".zip"
+        : Object.keys(files)[0];
+      const bytes = archive
+        ? (await import("fflate")).zipSync(files, { level: 3 })
+        : files[filename];
+      const url = URL.createObjectURL(
+        new Blob([new Uint8Array(bytes)], {
+          type: archive ? "application/zip" : "text/plain;charset=utf-8",
+        }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e: any) {
+      alert("Download failed. " + e.message);
+    } finally {
+      setExporting("");
+    }
+  }
   async function clearAll() {
     const phrase = "CLEAR " + rows.length;
     const confirmation = prompt(
@@ -1678,6 +1726,15 @@ function Dashboard({ init }: { init: any }) {
             }}
           >
             Review
+          </button>
+          <button
+            className="light"
+            title="Download the latest saved answer"
+            disabled={!!exporting}
+            onClick={() => downloadAnswers([a])}
+          >
+            <Download size={16} />
+            {exporting === a.attemptId ? "Preparing…" : "Download TXT"}
           </button>
           {
             <button className="light" onClick={() => reset(a)}>
@@ -1865,6 +1922,16 @@ function Dashboard({ init }: { init: any }) {
                     <option key={label}>{label}</option>
                   ))}
                 </select>
+                <button
+                  disabled={!!exporting || !matches.length}
+                  title="One text file per matching candidate, including saved drafts"
+                  onClick={() => downloadAnswers(matches, true)}
+                >
+                  <Download size={16} />
+                  {exporting === "zip"
+                    ? "Preparing ZIP…"
+                    : "Download ZIP (" + matches.length + ")"}
+                </button>
                 {rows.length > 0 && (
                   <button
                     className="light"

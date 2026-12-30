@@ -695,6 +695,32 @@ export async function start({ database } = {}) {
         })),
       };
     });
+    // Bounded batches keep even uncompressed essays below the function response limit.
+    app.post("/api/export", async (req) => {
+      authorize(req, await state());
+      const { ids } = req.body;
+      check(
+        Array.isArray(ids) &&
+          ids.length > 0 &&
+          ids.length <= 8 &&
+          ids.every((x) => typeof x === "string" && /^[a-f0-9]{24}$/.test(x)),
+        "Invalid export selection.",
+        400,
+      );
+      const files = await attempts
+        .find(
+          { exam: id, _id: { $in: ids.map((x) => new ObjectId(x)) } },
+          { projection: { reg: 1, name: 1, answers: 1, _id: 0 } },
+        )
+        .sort({ reg: 1 })
+        .toArray();
+      check(
+        files.length === ids.length,
+        "Attempts changed. Refresh and download again.",
+        409,
+      );
+      return { files };
+    });
     app.get("/api/review", async (req) => {
       authorize(req, await state());
       check(typeof req.query.reg === "string");

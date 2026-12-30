@@ -1,3 +1,4 @@
+import { unzipSync, strFromU8 } from "fflate";
 import { makeGateway } from "./gateway.js";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -609,6 +610,23 @@ try {
   await panel.getByLabel("Attempt status").selectOption("Submitted");
   await panel.locator(".row.attempt").filter({ hasText: "Test 6" }).waitFor();
   assert.equal(await attempts.count(), 1);
+  const fetchDownload = async (button) => {
+    const [file] = await Promise.all([
+      panel.waitForEvent("download"),
+      button.click(),
+    ]);
+    return {
+      name: file.suggestedFilename(),
+      data: readFileSync(await file.path()),
+    };
+  };
+  const submittedZip = await fetchDownload(
+    panel.getByText("Download ZIP (1)", { exact: true }),
+  );
+  assert.deepEqual(Object.keys(unzipSync(submittedZip.data)), [
+    "6 - Test 6.txt",
+  ]);
+  await call("export", { ids: [] }, first, 403);
   await panel.getByLabel("Search attempts").fill("browser");
   await panel.getByText("No attempts match these filters.").waitFor();
   await panel.getByLabel("Attempt status").selectOption("Writing");
@@ -632,6 +650,18 @@ try {
   );
   const mobileRow = panel.locator(".attempt").filter({ hasText: "BROWSER" });
   await mobileRow.getByText("Signed in", { exact: true }).waitFor();
+  const txt = await fetchDownload(mobileRow.getByText("Download TXT"));
+  assert.equal(txt.name, "BROWSER - Mobile student.txt");
+  assert.equal(txt.data.toString(), "A saved draft");
+  const allFiles = unzipSync(
+    (await fetchDownload(panel.getByText("Download ZIP (46)", { exact: true })))
+      .data,
+  );
+  assert.equal(Object.keys(allFiles).length, 46);
+  assert.equal(strFromU8(allFiles[txt.name]), "A saved draft");
+  console.log(
+    "PASS admin-only TXT, filtered and full ZIP with exact answer content",
+  );
   await mobileRow.getByText("Message", { exact: true }).click();
   await panel.getByLabel("Private message text").fill("Private reminder");
   await panel.getByText("Send message").click();
