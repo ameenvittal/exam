@@ -2,8 +2,8 @@
 
 ## Deploy on Vercel
 
-1. Select this folder as the project root. Use Vite, Node.js 24, npm ci and npm run build. The output directory is dist. Keep api/gateway.js, gateway.js, server.js, paper.json and vercel.json in the project. Uploading dist alone omits the API.
-2. Add the environment variables below in Vercel Project Settings. Set separate values for Preview and Production, with a different database for Preview. Never add a VITE_ prefix or commit .env, .local or MongoDB credentials. Redeploy after changing variables.
+1. Select this folder as the project root. Choose Next.js and Node.js 24. Disable the old Vite output directory override (dist), custom build commands and any dashboard rewrites. Let Vercel use the Next.js defaults. Deploy the entire project including app/api, server.js, gateway.js, relay.js and paper.json. Do not upload static files alone.
+2. Add the environment variables below in Vercel Project Settings. Set separate values for Preview and Production, with a different database for Preview. Never add a NEXT_PUBLIC_ prefix or commit .env, .local or MongoDB credentials. Redeploy after changing variables.
 3. Set up a dedicated MongoDB database user with read/write and index creation access to that database. The cluster must support transactions. Allow your deployment's database traffic through MongoDB network controls. Prefer restricted fixed egress or a private connection. Use a nearby database region when possible. The Vercel function runs in Mumbai (bom1).
 4. Test on a preview domain with its own database. Check student login, admin login, Start, saving, transfer, camera viewing from a different network, offline recovery, and End. End permanently closes the exam ID. Use a fresh ID for the real exam.
 
@@ -12,7 +12,7 @@
 | MONGODB_URI | MongoDB connection string with a database name. MONGO_URI is an alternative. Set only one. |
 | ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. New logins revoke the previous admin session. Sessions expire after eight hours. |
 | EXAM_CODE | Student code. At least five characters, preferably a long random value. Set it before Start. The code is pinned at Start. |
-| ORIGIN | Exact HTTPS site origin, without a trailing slash. Set this explicitly for custom domains and preview URLs. Otherwise the server uses VERCEL_PROJECT_PRODUCTION_URL. Use one canonical origin. |
+| ORIGIN | Exact HTTPS site origin, without a trailing slash. Set this explicitly for custom domains and preview URLs. If omitted, the request host is used. Use one canonical origin. |
 | TURN_KEY_ID and TURN_KEY_API_TOKEN | The ID and secret of one active Cloudflare Realtime TURN key. Only the authorized participants get short-lived credentials. If unavailable, the camera tries a direct connection. |
 | TURN_URL and TURN_SECRET | Optional alternative for a compatible shared-secret TURN server. |
 
@@ -32,7 +32,7 @@ Replace the sample paper in paper.json before launch. Set a new unique paper ID 
 
 Student login takes a registration code and shared exam code. The name comes from the private rosters collection. An unknown registration code cannot create an attempt. Access codes are case insensitive, the exam code is case sensitive.
 
-For each new paper ID, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the Vite assets directory or the Vercel build. Local practice mode can import the private text file into its own database.
+For each new paper ID, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the public directory or the Vercel build. Local practice mode can import the private text file into its own database.
 
 ## Tests
 

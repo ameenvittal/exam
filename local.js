@@ -16,5 +16,13 @@ if (process.argv.includes("--connected")) {
   if (existsSync(".local/roster.txt"))
     await (await import("./roster.js")).importRoster();
 }
-const { start } = await import("./server.js");
-await start();
+
+const { spawn } = await import("node:child_process");
+const proc = spawn(
+  process.execPath,
+  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "4173"],
+  { stdio: "inherit", env: process.env },
+);
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.on(signal, () => proc.kill(signal));
+proc.on("exit", (code) => process.exit(code ?? 0));

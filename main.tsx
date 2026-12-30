@@ -1,5 +1,5 @@
+"use client";
 import React, { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 
 import { get, set, del } from "idb-keyval";
 import {
@@ -19,10 +19,6 @@ import {
   Unlock,
   ChevronLeft,
 } from "lucide-react";
-import "@fontsource-variable/dm-sans";
-import "@fontsource/pixelify-sans/latin-600.css";
-import "./style.css";
-const admin = location.pathname === "/admin";
 async function api(path: string, body?: any) {
   const r = await fetch(
     "/api/" + path,
@@ -35,8 +31,15 @@ async function api(path: string, body?: any) {
         }
       : { signal: AbortSignal.timeout(15000) },
   );
-  const d = await r.json();
-  if (!r.ok) throw Error(d.error || "Request failed");
+  const d = await r
+    .json()
+    .catch(() => ({
+      error: "The exam service did not return a valid response.",
+    }));
+  if (!r.ok)
+    throw Object.assign(Error(d.error || "Request failed"), {
+      status: r.status,
+    });
   return d;
 }
 const time = (v: number) => (v ? new Date(v).toLocaleTimeString() : "—");
@@ -68,7 +71,7 @@ function Organizer() {
     </footer>
   );
 }
-function Login() {
+function Login({ admin }: { admin: boolean }) {
   const [show, see] = useState(false),
     [error, fail] = useState(""),
     [busy, send] = useState(false);
@@ -86,6 +89,7 @@ function Login() {
       </section>
       <section className="formside">
         <form
+          method="post"
           onSubmit={async (e) => {
             e.preventDefault();
             send(true);
@@ -172,7 +176,7 @@ function Login() {
 
 // WebRTC carries video. Short-lived MongoDB offers allow either peer
 // to reconnect through any Vercel function instance.
-function useCamera(view: any, flag: () => void) {
+function useCamera(view: any, flag: () => void, admin = false) {
   const [direct, setDirect] = useState(false);
   const [live, setLive] = useState(false),
     video = useRef<HTMLVideoElement>(null);
@@ -710,6 +714,7 @@ function Dashboard({ init }: { init: any }) {
   const { video, live, direct } = useCamera(
     d.camera && watching === d.view?.reg ? d.view : null,
     () => {},
+    true,
   );
   async function reload() {
     try {
@@ -949,56 +954,87 @@ function Dashboard({ init }: { init: any }) {
     </>
   );
 }
-async function boot() {
-  const root = createRoot(document.getElementById("root")!);
-  try {
-    await api("info");
-    try {
-      const d = await api(admin ? "dashboard" : "me");
-      if (d.pending) {
-        root.render(
-          <main className="student">
-            <section className="card">
-              <h2>Device approval needed</h2>
-              <p>
-                Waiting for the administrator to approve this browser. This
-                request expires in five minutes.
-              </p>
-            </section>
-          </main>,
-        );
-        setTimeout(() => location.reload(), 4000);
-      } else if (admin) root.render(<Dashboard init={d} />);
-      else if (navigator.locks)
-        void navigator.locks.request(
-          "albab-writing",
-          { ifAvailable: true },
-          async (lock) => {
-            if (!lock) {
-              root.render(
-                <main className="student">
-                  <h2>Exam already open</h2>
-                  <p>Close the other exam tab and refresh this page.</p>
-                </main>,
-              );
-              return;
-            }
-            root.render(<Student init={d} />);
-            await new Promise(() => {});
-          },
-        );
-      else root.render(<Student init={d} />);
-    } catch {
-      root.render(<Login />);
+
+export default function Portal({ admin }: { admin: boolean }) {
+  const [screen, setScreen] = useState<React.ReactNode>(null);
+  useEffect(() => {
+    let disposed = false,
+      timer: number | undefined,
+      release: (() => void) | undefined;
+    const show = (component: React.ReactNode) => {
+      if (!disposed) setScreen(component);
+    };
+    const retry = () => {
+      if (!disposed) timer = window.setTimeout(checkSession, 5000);
+    };
+    async function checkSession() {
+      try {
+        const d = await api(admin ? "dashboard" : "me");
+        if (disposed) return;
+        if (d.pending) {
+          show(
+            <main className="student">
+              <section className="card">
+                <h2>Device approval needed</h2>
+                <p>
+                  Waiting for the administrator to approve this browser. This
+                  request expires in five minutes.
+                </p>
+              </section>
+            </main>,
+          );
+          retry();
+        } else if (admin) show(<Dashboard init={d} />);
+        else if (navigator.locks)
+          await navigator.locks.request(
+            "albab-writing",
+            { ifAvailable: true },
+            async (lock) => {
+              if (disposed) return;
+              if (!lock) {
+                show(
+                  <main className="student">
+                    <h2>Exam already open</h2>
+                    <p>Close the other exam tab and refresh this page.</p>
+                  </main>,
+                );
+                return;
+              }
+              show(<Student init={d} />);
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            },
+          );
+        else show(<Student init={d} />);
+      } catch (e: any) {
+        if (e.status === 401 || e.status === 403) show(null);
+        else {
+          show(
+            <main className="student">
+              <section className="card">
+                <h2>
+                  {navigator.onLine
+                    ? "Exam service unavailable"
+                    : "Waiting for connection"}
+                </h2>
+                <p>
+                  Retrying in five seconds. Your saved drafts will stay on this
+                  device.
+                </p>
+              </section>
+            </main>,
+          );
+          retry();
+        }
+      }
     }
-  } catch {
-    root.render(
-      <main className="student">
-        <h2>Waiting for connection</h2>
-        <p>Saved drafts will be restored when you reconnect.</p>
-      </main>,
-    );
-    setTimeout(() => location.reload(), 5000);
-  }
+    void checkSession();
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      release?.();
+    };
+  }, [admin]);
+  return screen ?? <Login admin={admin} />;
 }
-boot();

@@ -5,3 +5,5 @@ dist/
 test.js
 local.js
 README.md
+
+.next/

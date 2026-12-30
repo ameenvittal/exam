@@ -1,9 +1,4 @@
 import { cloudflareIce } from "./relay.js";
-import Fastify from "fastify";
-import cookie from "@fastify/cookie";
-import helmet from "@fastify/helmet";
-
-import files from "@fastify/static";
 import { MongoClient } from "mongodb";
 
 import {
@@ -14,8 +9,6 @@ import {
 } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { pathToFileURL } from "node:url";
-
 const token = () => randomBytes(32).toString("hex");
 const hash = (x) => createHash("sha256").update(String(x)).digest("hex");
 const equal = (x, y) =>
@@ -23,12 +16,9 @@ const equal = (x, y) =>
 function check(ok, msg = "Access denied", status = 403) {
   if (!ok) throw Object.assign(new Error(msg), { statusCode: status });
 }
-export async function start({ database, serverless = false } = {}) {
+export async function start({ database } = {}) {
   const {
     MONGO_URI = process.env.MONGODB_URI,
-    ORIGIN = process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL
-      : undefined,
     ADMIN_PASSWORD,
 
     EXAM_CODE,
@@ -36,16 +26,16 @@ export async function start({ database, serverless = false } = {}) {
     TURN_KEY_API_TOKEN,
     TURN_URL,
     TURN_SECRET,
-    PORT,
   } = process.env;
-  check(
-    MONGO_URI &&
-      ADMIN_PASSWORD?.length >= 16 &&
-      EXAM_CODE?.length >= 5 &&
-      /^https:\/\/|^http:\/\/localhost:\d+$/.test(ORIGIN),
-    "Configure environment before starting",
-  );
-
+  const missing = [
+    !MONGO_URI && "MONGODB_URI",
+    !(ADMIN_PASSWORD?.length >= 16) && "ADMIN_PASSWORD (16+ characters)",
+    !(EXAM_CODE?.length >= 5) && "EXAM_CODE (5+ characters)",
+  ].filter(Boolean);
+  if (missing.length) {
+    console.error("Missing or invalid configuration", missing.join(", "));
+    throw Error("Invalid configuration");
+  }
   const raw = readFileSync("paper.json", "utf8"),
     { id, title, instructions, questions } = JSON.parse(raw);
   check(/^[\w-]+$/.test(id) && questions.length > 0 && questions.length <= 50);
@@ -80,31 +70,11 @@ export async function start({ database, serverless = false } = {}) {
         (initial.phase === "waiting" || initial.code === hash(EXAM_CODE)),
       "Changed paper or code requires a new exam ID",
     );
-    const app = Fastify({
-      bodyLimit: 2500000,
-      trustProxy: process.env.TRUST_PROXY === "1" ? "127.0.0.1" : false,
-    });
-    await app.register(cookie);
-    await app.register(helmet, {
-      contentSecurityPolicy: {
-        directives: {
-          "connect-src": ["'self'", ORIGIN.replace(/^http/, "ws")],
-          "upgrade-insecure-requests": null,
-        },
-      },
-    });
-
-    if (!serverless) {
-      await app.register(files, { root: process.cwd() + "/dist" });
-      app.get("/admin", (_, r) => r.sendFile("index.html"));
-    }
-    app.setErrorHandler((err, req, res) => {
-      if (!err.statusCode) console.error(err.name, err.code);
-      res.code(err.statusCode || 500).send({
-        error: err.statusCode ? err.message : "Server unavailable. Try again.",
-      });
-    });
-
+    const routes = new Map();
+    const app = {
+      get: (path, handler) => routes.set("GET " + path, handler),
+      post: (path, handler) => routes.set("POST " + path, handler),
+    };
     const state = async () => {
       const exam = await exams.findOne(
         { _id: id },
@@ -177,7 +147,7 @@ export async function start({ database, serverless = false } = {}) {
     function session(res, key, value) {
       res.setCookie(key, value, {
         httpOnly: true,
-        secure: ORIGIN.startsWith("https:"),
+        secure: res.secure,
         sameSite: "strict",
         path: "/",
         maxAge: 86400,
@@ -220,17 +190,6 @@ export async function start({ database, serverless = false } = {}) {
         ),
       );
     }
-    app.addHook("onRequest", async (req, res) => {
-      if (req.url.startsWith("/api/")) {
-        res.header("Cache-Control", "no-store");
-        if (req.method === "POST")
-          check(
-            req.headers.origin === ORIGIN &&
-              req.headers["content-type"]?.startsWith("application/json"),
-          );
-      }
-    });
-
     app.get("/api/info", async () => publicState(await state()));
     // Store only failed login counters, shared by all function instances.
     const limits = db.collection("login_limits");
@@ -775,21 +734,9 @@ export async function start({ database, serverless = false } = {}) {
         };
       },
     );
-    app.addHook("onClose", async () => mongo.close());
-    if (serverless) {
-      await app.ready();
-      return app;
-    }
-    await app.listen({
-      port: Number(PORT || 4173),
-      host: process.env.HOST || "127.0.0.1",
-    });
-    console.log("Exam service ready", ORIGIN);
-    return app;
+    return { routes, close: () => mongo.close() };
   } catch (error) {
     await mongo.close();
     throw error;
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  await start();

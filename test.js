@@ -1,5 +1,5 @@
 import { makeGateway } from "./gateway.js";
-import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
@@ -50,50 +50,46 @@ const workers = [makeGateway(database), makeGateway(database)];
 let turn = 0;
 async function send(path, init) {
   const url = new URL(path, origin);
-  url.searchParams.set("operation", url.pathname.slice(5));
-  url.pathname = "/api/gateway";
   return workers[turn++ % workers.length].fetch(new Request(url, init));
 }
-const app = createServer(async (req, res) => {
-  try {
-    if (!req.url.startsWith("/api/")) {
-      const file =
-        req.url === "/" || req.url === "/admin" ? "/index.html" : req.url;
-      if (!/^\/(index.html|assets\/[a-zA-Z0-9_-]+\.(js|css))$/.test(file)) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      res.setHeader(
-        "Content-Type",
-        file.endsWith(".js")
-          ? "text/javascript"
-          : file.endsWith(".css")
-            ? "text/css"
-            : "text/html",
-      );
-      res.end(readFileSync("dist" + file));
-      return;
-    }
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const r = await send(req.url, {
-      method: req.method,
-      headers: req.headers,
-      body: chunks.length ? Buffer.concat(chunks) : undefined,
-    });
-    res.writeHead(r.status, Object.fromEntries(r.headers));
-    res.end(await r.text());
-  } catch (e) {
-    console.error(e.name);
-    res.writeHead(500);
-    res.end();
-  }
-});
-app.listen(4197, "127.0.0.1");
-await once(app, "listening");
+const uri = process.env.MONGO_URI || process.env.MONGODB_URI;
+// Force the actual Next.js process to use the isolated database too.
+const testUri = database
+  ? uri.replace(/^(mongodb(?:\+srv)?:\/\/[^/?]+)(?:\/[^?]*)?/, "$1/" + database)
+  : uri;
+if (database && !testUri.includes("/" + database))
+  throw Error("Isolation check failed");
+const app = spawn(
+  process.execPath,
+  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "4197"],
+  {
+    env: {
+      ...process.env,
+      MONGO_URI: testUri,
+      MONGODB_URI: testUri,
+      TURN_KEY_ID: "",
+      TURN_KEY_API_TOKEN: "",
+      TURN_SECRET: "",
+      TURN_URL: "",
+      NEXT_TELEMETRY_DISABLED: "1",
+    },
+    stdio: "inherit",
+  },
+);
 let browser;
 try {
+  for (let i = 0; i < 100; i++) {
+    if (app.exitCode !== null) throw Error("Next.js failed to start");
+    try {
+      const r = await fetch(origin + "/api/info");
+      if (r.ok) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  const info = await fetch(origin + "/api/info");
+  assert.equal(info.status, 200);
+  assert.equal((await info.json()).questions, undefined);
+  console.log("PASS Next.js production endpoint");
   const call = async (
     path,
     payload,
@@ -372,7 +368,10 @@ try {
   );
 } finally {
   await browser?.close();
-  app.close();
+  if (app.exitCode === null) {
+    app.kill();
+    await once(app, "exit");
+  }
   await Promise.all(workers.map((w) => w.close()));
   if (db) await db.stop();
   else {
