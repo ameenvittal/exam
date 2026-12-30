@@ -891,3 +891,52 @@ input::placeholder {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+.notice.adminMessages {
+  display: block;
+  margin-bottom: 18px;
+  padding: 0 16px 8px;
+  white-space: normal;
+}
+.messageHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 16px;
+}
+.messageHeading button {
+  background: transparent;
+  color: inherit;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  padding: 0;
+  margin-right: -10px;
+}
+.messageHeading button:hover {
+  background: #f7e7bc;
+}
+.messageList {
+  max-height: 32vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.messageItem {
+  border-top: 1px solid #e7cc86;
+  padding: 9px 0;
+}
+.messageItem time {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #75551c;
+}
+.messageItem p {
+  margin: 3px 0 0;
+  color: #302619;
+  font-size: 16px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -18,6 +18,7 @@ import {
   Clock3,
   Unlock,
   ChevronLeft,
+  X,
 } from "lucide-react";
 async function api(path: string, body?: any) {
   const r = await fetch(
@@ -829,21 +830,34 @@ function Student({ init }: { init: any }) {
           </section>
         )}
         {a.messages?.some((x: any) => x.time > dismissed) && (
-          <section className="notice" role="status">
-            <b>Message from administrator</b>
-            {a.messages
-              .filter((m: any) => m.time > dismissed)
-              .map((m: any, i: number) => (
-                <p key={i}>
-                  {time(m.time)} · {m.text}
-                </p>
-              ))}
-            <button
-              className="light"
-              onClick={() => dismiss(a.messages.at(-1).time)}
+          <section className="notice adminMessages" aria-label="Admin messages">
+            <div className="messageHeading">
+              <b>Admin messages</b>
+              <button
+                type="button"
+                aria-label="Close messages"
+                onClick={() => dismiss(a.messages.at(-1).time)}
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+            <div
+              className="messageList"
+              role="status"
+              key={a.messages.at(-1).time}
             >
-              Dismiss
-            </button>
+              {a.messages
+                .filter((m: any) => m.time > dismissed)
+                .reverse()
+                .map((m: any, i: number) => (
+                  <div className="messageItem" key={i}>
+                    <time dateTime={new Date(m.time).toISOString()}>
+                      {time(m.time)}
+                    </time>
+                    <p>{m.text}</p>
+                  </div>
+                ))}
+            </div>
           </section>
         )}
         {error && <p role="alert">{error}</p>}

@@ -325,6 +325,36 @@ try {
   await panel.getByLabel("Private message text").fill("Grid reminder");
   await panel.getByText("Send message").click();
   await page.getByText(/Grid reminder/).waitFor();
+  const target = (await call("dashboard", null, admin)).rows.find(
+    (a) => a.reg === "BROWSER",
+  );
+  for (const message of ["Second reminder", "Third reminder"])
+    await call(
+      "control",
+      {
+        action: "message",
+        reg: target.reg,
+        attemptId: target.attemptId,
+        message,
+      },
+      admin,
+    );
+  await page.getByText("Third reminder").waitFor();
+  const items = page.locator(".messageItem");
+  assert.equal(await items.count(), 3);
+  assert.ok(
+    await items.evaluateAll((els) =>
+      els.every(
+        (el, i) =>
+          el.scrollWidth <= el.clientWidth &&
+          (!i ||
+            el.offsetTop >= els[i - 1].offsetTop + els[i - 1].offsetHeight),
+      ),
+    ),
+  );
+  await page.getByRole("button", { name: "Close messages" }).tap();
+  assert.equal(await items.count(), 0);
+  console.log("PASS stacked mobile admin messages and icon dismissal");
   await card.getByText("Review", { exact: true }).click();
   await panel.getByText("Back", { exact: true }).click();
   await panel.setViewportSize({ width: 390, height: 844 });
