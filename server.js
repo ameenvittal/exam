@@ -103,14 +103,20 @@ export async function start({ database } = {}) {
       createHmac("sha256", ADMIN_PASSWORD).update(value).digest("hex");
     const adminFilter = (req) => ({
       _id: id,
-      admin: adminHash(req.cookies.admin || ""),
-      expires: { $gt: Date.now() },
+      admins: {
+        $elemMatch: {
+          key: adminHash(req.cookies.admin || ""),
+          expires: { $gt: Date.now() },
+        },
+      },
     });
+    const activeAdmin = (exam, key) =>
+      exam.admins?.some((a) => a.key === key && a.expires > Date.now());
+    const ownsView = (req, exam) =>
+      exam.view?.owner === adminHash(req.cookies.admin || "");
     function authorize(req, exam) {
       check(
-        req.cookies.admin &&
-          exam.admin === adminHash(req.cookies.admin) &&
-          exam.expires > Date.now(),
+        req.cookies.admin && activeAdmin(exam, adminHash(req.cookies.admin)),
       );
     }
     const audit = (action, reg) => ({
@@ -224,12 +230,16 @@ export async function start({ database } = {}) {
       await exams.updateOne(
         { _id: id },
         {
-          $set: {
-            admin: adminHash(value),
-            expires: Date.now() + 8 * 3600000,
-            view: null,
+          $unset: { admin: "", expires: "" },
+          $push: {
+            ...audit("login"),
+            admins: {
+              $each: [
+                { key: adminHash(value), expires: Date.now() + 8 * 3600000 },
+              ],
+              $slice: -2,
+            },
           },
-          $push: audit("login"),
         },
       );
       session(res, "admin", value);
@@ -443,7 +453,7 @@ export async function start({ database } = {}) {
         !exam.camera ||
         !v ||
         v.until < Date.now() ||
-        exam.expires < Date.now() ||
+        !activeAdmin(exam, v.owner) ||
         (a &&
           (v.reg !== a.reg ||
             v.generation !== a.generation ||
@@ -536,6 +546,7 @@ export async function start({ database } = {}) {
         .toArray();
       if (
         exam.view &&
+        ownsView(req, exam) &&
         exam.view.until > Date.now() &&
         exam.view.until < Date.now() + 12000
       )
@@ -545,7 +556,7 @@ export async function start({ database } = {}) {
         );
       return {
         ...publicState(exam),
-        view: viewState(exam),
+        view: ownsView(req, exam) ? viewState(exam) : null,
         rows: rows.map(({ pending, _id, ...a }) => ({
           attemptId: _id.toString(),
           ...a,
@@ -612,9 +623,14 @@ export async function start({ database } = {}) {
       if (action === "end") return publicState(await endExam(req));
       const predicate = adminFilter(req);
       const fields = {};
-      if (action === "logout")
-        Object.assign(fields, { admin: null, expires: 0, view: null });
-      else if (action === "start") {
+      if (action === "logout") {
+        await exams.updateOne(predicate, {
+          $pull: { admins: { key: adminHash(req.cookies.admin) } },
+          $push: audit("logout"),
+        });
+        return { ok: true };
+      }
+      if (action === "start") {
         predicate.phase = "waiting";
         Object.assign(fields, {
           phase: "open",
@@ -627,6 +643,7 @@ export async function start({ database } = {}) {
         Object.assign(fields, { camera: !exam.camera, view: null });
       } else if (action === "watch") {
         fields.view = null;
+        if (!reg) predicate["view.owner"] = adminHash(req.cookies.admin);
         if (reg) {
           check(typeof reg === "string");
           predicate.phase = "open";
@@ -637,6 +654,7 @@ export async function start({ database } = {}) {
           );
           check(a);
           fields.view = {
+            owner: adminHash(req.cookies.admin),
             reg,
             generation: a.generation,
             key: token(),
@@ -708,11 +726,13 @@ export async function start({ database } = {}) {
           exam.camera &&
           v.key === key &&
           v.until > Date.now() &&
-          exam.expires > Date.now(),
+          activeAdmin(exam, v.owner),
       );
       const isAdmin = role === "admin";
-      if (isAdmin) authorize(req, exam);
-      else {
+      if (isAdmin) {
+        authorize(req, exam);
+        check(ownsView(req, exam));
+      } else {
         const a = await student(req.cookies.sid, true);
         check(
           a.reg === v.reg &&

@@ -10,7 +10,7 @@
 | Variable | Value |
 |---|---|
 | MONGODB_URI | MongoDB connection string with a database name. MONGO_URI is an alternative. Set only one. |
-| ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. New logins revoke the previous admin session. Sessions expire after eight hours. |
+| ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. Two simultaneous sessions are supported. A third login revokes the oldest session. Logout affects only that browser. Both admins share one live camera slot. Sessions expire after eight hours. |
 | EXAM_CODE | Student code. At least five characters, preferably a long random value. Set it before Start. The code is pinned at Start. |
 | ORIGIN | Exact HTTPS site origin, without a trailing slash. Set this explicitly for custom domains and preview URLs. If omitted, the request host is used. Use one canonical origin. |
 | TURN_KEY_ID and TURN_KEY_API_TOKEN | The ID and secret of one active Cloudflare Realtime TURN key. Only the authorized participants get short-lived credentials. If unavailable, the camera tries a direct connection. |

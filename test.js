@@ -205,11 +205,21 @@ try {
   assert.equal(await panel.locator("input").count(), 1);
   await panel.click(".wide");
   await panel.getByText("Camera off").waitFor();
-  await call("dashboard", null, admin, 403);
+  const firstAdmin = admin;
+  await call("dashboard", null, firstAdmin);
   admin =
     "admin=" +
     (await panel.context().cookies()).find((c) => c.name === "admin").value;
-  console.log("PASS password-only admin login, previous session revoked");
+  await call("dashboard", null, admin);
+  const third = (await call("admin-login", { password })).cookie;
+  await call("dashboard", null, firstAdmin, 403);
+  await call("dashboard", null, admin);
+  await call("control", { action: "logout" }, third);
+  await call("dashboard", null, third, 403);
+  await call("dashboard", null, admin);
+  console.log(
+    "PASS two simultaneous admins, oldest session eviction and independent logout",
+  );
   await panel.getByText("Camera off").click();
   await panel.getByRole("button", { name: "View", exact: true }).click();
   await panel.getByText("BROWSER · Live").waitFor();
