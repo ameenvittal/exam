@@ -30,6 +30,21 @@ Object.assign(process.env, {
   PORT: "4197",
 });
 
+const seed = await MongoClient.connect(
+  process.env.MONGO_URI || process.env.MONGODB_URI,
+);
+const roster = Object.fromEntries(
+  Array.from({ length: 45 }, (_, i) => [String(i + 1), "Test " + (i + 1)]),
+);
+roster.BROWSER = "Mobile student";
+await seed
+  .db(database)
+  .collection("rosters")
+  .insertOne({
+    _id: JSON.parse(readFileSync("paper.json")).id,
+    candidates: roster,
+  });
+await seed.close();
 // Two independently initialized functions share only MongoDB.
 const workers = [makeGateway(database), makeGateway(database)];
 let turn = 0;
@@ -127,6 +142,8 @@ try {
       "192.0.2.5",
     );
   console.log("PASS distributed admin rate limit");
+  await call("login", { reg: "UNKNOWN", code }, "", 403);
+  await call("login", { reg: "1", code: "incorrect" }, "", 403);
   const slots = Array.from({ length: 45 }, (_, i) => i + 1);
   const students = await Promise.all(slots.map(login));
   const first = students[0];
@@ -147,7 +164,9 @@ try {
     ],
   });
   const page = await browser.newPage({
-    viewport: { width: 1300, height: 820 },
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
   });
   page.setDefaultTimeout(14000);
   page.on("pageerror", (e) => console.error(e.message));
@@ -155,16 +174,30 @@ try {
   await page.waitForSelector("input");
   await page.screenshot({ path: ".local/preview.png" });
   for (const [name, v] of Object.entries({
-    name: "Practice",
-    reg: "browser",
+    reg: " browser ",
     code,
   }))
     await page.fill("[name=" + name + "]", v);
+  assert.equal(await page.locator("input").count(), 2);
   await page.click(".wide");
   await page.getByText("Before you begin").waitFor();
+  await page.getByText("Mobile student", { exact: false }).first().waitFor();
+  assert.equal((await call("me", null, first)).student.name, "Test 1");
+  console.log("PASS private roster and shared code");
   await control("start");
   await page.getByText("Start exam").click();
   await page.fill("textarea", "A saved draft");
+  await page.getByText("Next question").tap();
+  await page.locator("nav button").first().tap();
+  assert.equal(await page.inputValue("textarea"), "A saved draft");
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.screenshot({ path: ".local/writing.png" });
+  console.log("PASS mobile touch navigation");
+
   const panel = await browser.newPage();
   panel.setDefaultTimeout(24000);
   await panel.goto(origin + "/admin");
@@ -348,7 +381,7 @@ try {
     );
     try {
       const tmp = c.db(database);
-      for (const name of ["attempts", "exams", "login_limits"])
+      for (const name of ["attempts", "exams", "login_limits", "rosters"])
         await tmp.collection(name).drop();
       console.log("Removed temporary test collections");
     } finally {

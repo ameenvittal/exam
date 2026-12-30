@@ -1,3 +1,4 @@
+import { cloudflareIce } from "./relay.js";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
@@ -31,6 +32,8 @@ export async function start({ database, serverless = false } = {}) {
     ADMIN_PASSWORD,
 
     EXAM_CODE,
+    TURN_KEY_ID,
+    TURN_KEY_API_TOKEN,
     TURN_URL,
     TURN_SECRET,
     PORT,
@@ -245,7 +248,7 @@ export async function start({ database, serverless = false } = {}) {
             { upsert: true, returnDocument: "after" },
           );
       check(
-        (count?.failures || 0) < (kind === "admin" ? 15 : 90),
+        (count?.failures || 0) < (kind === "admin" ? 15 : 20),
         "Too many sign-in attempts. Try again shortly.",
         429,
       );
@@ -274,22 +277,25 @@ export async function start({ database, serverless = false } = {}) {
       return { ok: true };
     });
     app.post("/api/login", async (req, res) => {
-      const { name, reg, code } = req.body;
+      const { reg, code } = req.body;
+      const key = typeof reg === "string" ? reg.trim().toUpperCase() : "";
+      const correctCode = typeof code === "string" && equal(code, EXAM_CODE);
+      const roster =
+        correctCode && /^[A-Z0-9_-]{1,48}$/.test(key)
+          ? await db
+              .collection("rosters")
+              .findOne(
+                { _id: id },
+                { projection: { ["candidates." + key]: 1 } },
+              )
+          : null;
+      const name = roster?.candidates?.[key];
       await loginCheck(
         req,
         "student",
-        typeof code === "string" && equal(code, EXAM_CODE),
+        correctCode && typeof name === "string" && name.length > 0,
       );
-      check(
-        typeof reg === "string" &&
-          /^[a-zA-Z0-9_.\/-]{1,48}$/.test(reg) &&
-          typeof name === "string" &&
-          name.trim() &&
-          name.length <= 100,
-        "Check your name and registration number",
-      );
-      const key = reg.toUpperCase(),
-        s = token(),
+      const s = token(),
         filter = { exam: id, reg: key };
       const [exam, a] = await Promise.all([
         state(),
@@ -629,6 +635,16 @@ export async function start({ database, serverless = false } = {}) {
           },
         );
         check(r.matchedCount);
+      }
+      if (description || failed) return { ok: true };
+      if (TURN_KEY_ID && TURN_KEY_API_TOKEN) {
+        try {
+          return { ice: await cloudflareIce(TURN_KEY_ID, TURN_KEY_API_TOKEN) };
+        } catch {
+          console.warn(
+            "Cloudflare TURN credentials unavailable. Using direct connections.",
+          );
+        }
       }
       const ice = [];
       if (TURN_URL && TURN_SECRET) {

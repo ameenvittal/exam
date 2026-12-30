@@ -9,7 +9,8 @@
     "start": "node --env-file-if-exists=.env server.js",
     "local": "npm run build && node --env-file=.env local.js",
     "test:connected": "node --env-file=.env test.js --connected",
-    "connected": "npm run build && node --env-file=.env local.js --connected"
+    "connected": "npm run build && node --env-file=.env local.js --connected",
+    "roster": "node --env-file=.env roster.js"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +20,8 @@
     "@fastify/cookie": "^11.1.6",
     "@fastify/helmet": "^13.2.1",
     "@fastify/static": "^11.0.0",
+    "@fontsource-variable/dm-sans": "^6.0.1",
+    "@fontsource/pixelify-sans": "^6.0.0",
     "fastify": "^5.12.10",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.97.0",

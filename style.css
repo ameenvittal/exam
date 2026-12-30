@@ -3,18 +3,19 @@
 }
 body {
   font:
-    15px/1.55 -apple-system,
+    15px/1.55 "DM Sans Variable",
+    -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  color: #142f30;
-  background: #f5f6f2;
+  color: #171719;
+  background: #f6f4f2;
 }
 h1,
 h2,
 .brand {
-  font-family: Georgia, serif;
-  font-weight: 400;
+  font-family: "DM Sans Variable", sans-serif;
+  font-weight: 750;
   letter-spacing: -0.04em;
   line-height: 1.04;
 }
@@ -31,14 +32,14 @@ h3 {
   line-height: 1.45;
 }
 p {
-  color: #627170;
+  color: #59595d;
   margin: 6px 0 14px;
 }
 small {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
-  color: #217566;
+  color: #ad1019;
 }
 svg:not(.art) {
   height: 19px;
@@ -64,7 +65,7 @@ a {
   gap: 10px;
 }
 button {
-  background: #126155;
+  background: #cf111d;
   color: white;
   border: 0;
   border-radius: 10px;
@@ -85,8 +86,8 @@ button:disabled {
 button.light,
 .notice,
 .round {
-  background: #e6f1eb;
-  color: #18594e;
+  background: #fff0ed;
+  color: #ac111d;
 }
 button.plain {
   background: none;
@@ -94,10 +95,10 @@ button.plain {
   padding: 7px;
 }
 .red {
-  background: #a44132;
+  background: #ba1219;
 }
 a {
-  color: #40605a;
+  color: #f4c349;
   text-decoration: none;
   font-weight: 500;
   justify-content: center;
@@ -105,62 +106,60 @@ a {
 a:hover {
   text-decoration: underline;
 }
+
 .login {
   display: grid;
-  grid-template-columns: 44% 56%;
+  grid-template-columns: min(53vw, 86svh) 1fr;
   min-height: 100svh;
-  background: #fdfcf8;
+  background: #101011;
+  color: #fff;
 }
 .poster {
-  background: linear-gradient(145deg, #0c3737, #125550);
-  color: #fff9e9;
+  display: flex;
+  background: #060606;
+  align-items: center;
   position: relative;
   overflow: hidden;
-  padding: clamp(32px, 4vw, 76px) 12%;
-  display: flex;
-  flex-direction: column;
-  min-height: 740px;
+}
+.artwork {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  background: url("./assets/elimination.png") center 25% / cover no-repeat;
+}
+.poster:after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 18%;
+  background: linear-gradient(transparent, #080808 76%);
 }
 .brand {
-  font-size: 34px;
-  letter-spacing: -0.045em;
+  font-family: "Pixelify Sans", monospace;
+  font-size: 25px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
 }
-.brand span,
-.round {
-  display: grid;
-  place-items: center;
-}
-.brand span {
-  width: 40px;
-  height: 40px;
-  border: 1px solid;
-  border-radius: 50% 50% 10px 10px;
-  color: #dcb977;
-}
-.brand span svg,
-.round svg {
-  width: 24px;
-  height: 24px;
-}
-.poster small {
-  color: #edca8f;
-}
-.intro {
-  margin-top: clamp(45px, 8vh, 140px);
-  position: relative;
-  z-index: 1;
-}
-.intro p {
-  color: #c8ddd1;
-  font-size: 17px;
-}
-.art {
-  position: absolute;
-  bottom: -4%;
-  left: 0;
-  width: 100%;
-  height: 56%;
-  mask-image: linear-gradient(transparent, #000 15%);
+.cube {
+  width: 46px;
+  height: 56px;
+  display: block;
+  background: url("./assets/elimination.png") 14.3% 15.6% / 600% auto;
+  clip-path: polygon(
+    47% 0%,
+    97% 20%,
+    96% 43%,
+    76% 55%,
+    91% 61%,
+    100% 79%,
+    92% 98%,
+    28% 100%,
+    20% 83%,
+    27% 77%,
+    0 64%,
+    4% 22%
+  );
 }
 .formside {
   display: grid;
@@ -169,12 +168,6 @@ a:hover {
 }
 form {
   width: min(100%, 410px);
-}
-.round {
-  height: 50px;
-  width: 50px;
-  border-radius: 15px;
-  margin-bottom: 25px;
 }
 form > p {
   margin-bottom: 32px;
@@ -197,8 +190,8 @@ label {
 }
 .field:focus-within,
 textarea:focus {
-  border-color: #27766b;
-  box-shadow: 0 0 0 3px #bde3d459;
+  border-color: #f3232d;
+  box-shadow: 0 0 0 3px #f3232d22;
   outline: 0;
 }
 input {
@@ -283,7 +276,7 @@ textarea {
 }
 .prompt,
 .answer {
-  color: #243f3a;
+  color: #292628;
   font-size: 18px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -320,7 +313,7 @@ textarea {
 .overlay {
   position: fixed;
   inset: 0;
-  background: #0b3838aa;
+  background: #080808bb;
   overflow: auto;
   padding: 3vw;
 }
@@ -330,7 +323,7 @@ textarea {
 }
 video {
   max-width: 100%;
-  background: #153332;
+  background: #111;
   border-radius: 12px;
   margin-top: 16px;
 }
@@ -343,30 +336,19 @@ video {
     display: block;
   }
   .poster {
-    min-height: 0;
-    padding: 25px 7%;
+    height: min(47vw, 240px);
+    background: #090909;
   }
-  .intro {
-    margin-top: 18px;
+  .artwork {
+    background-size: 120% auto;
+    background-position: 20% 14%;
   }
-  .intro h1,
-  .round {
-    display: none;
-  }
-  .intro p {
-    margin: 4px 0;
-    font-size: 15px;
-  }
-  .art {
-    height: 105%;
-    width: 40%;
-    left: 62%;
+  .poster:after {
+    height: 10%;
+    background: linear-gradient(transparent, #101011);
   }
   .formside {
-    padding: 32px 7%;
-  }
-  form h2 {
-    margin-top: 0;
+    padding: 22px 7% 32px;
   }
   .stats,
   .row {
@@ -397,5 +379,255 @@ video {
   }
   .brand {
     font-size: 28px;
+  }
+}
+
+header {
+  background: #101011;
+  color: white;
+  border-bottom: 4px solid #e11620;
+  padding: 12px 5%;
+}
+header .danger {
+  color: #ffca42;
+}
+.login h2 {
+  font:
+    600 clamp(39px, 3.9vw, 62px)/1.05 "Pixelify Sans",
+    monospace;
+  letter-spacing: -0.05em;
+  margin: 15px 0 10px;
+}
+.formside {
+  position: relative;
+  background: radial-gradient(ellipse at top right, #34101344, transparent 55%);
+}
+.formside:before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100px;
+  width: 150px;
+  pointer-events: none;
+  background: radial-gradient(#ee252d 1.3px, transparent 1.5px) 0 0/8px 8px;
+  mask-image: linear-gradient(215deg, #0008, transparent 63%);
+}
+.login p {
+  color: #bbb9bc;
+}
+.kicker,
+.organizer span {
+  font:
+    600 13px "Pixelify Sans",
+    monospace;
+  letter-spacing: 0.12em;
+  color: #ffc934;
+  text-transform: uppercase;
+}
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kicker span {
+  height: 9px;
+  width: 9px;
+  background: #ee1c26;
+  box-shadow: 4px -4px #8e1118;
+}
+.kicker i {
+  height: 2px;
+  width: 21px;
+  background: currentColor;
+}
+.field {
+  background: #1b1b1d;
+  color: #a9a7ac;
+  border-color: #404044;
+  border-radius: 7px;
+}
+input {
+  color: white;
+}
+input::placeholder {
+  color: #959399;
+}
+.wide {
+  background: #ea1724;
+  border-radius: 7px;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 0 #95111b;
+}
+.login [role="alert"] {
+  color: #ff998f;
+}
+.organizer {
+  display: grid;
+  line-height: 1.55;
+  font-size: 12px;
+  color: #c3c1c3;
+  letter-spacing: 0.035em;
+  margin-top: 36px;
+  border-top: 1px solid #373639;
+  padding-top: 22px;
+}
+.organizer span {
+  margin-bottom: 7px;
+  font-size: 12px;
+}
+.organizer strong {
+  font-weight: 650;
+  color: #e5e3e3;
+}
+#root > .organizer {
+  background: #131313;
+  padding: 22px 5%;
+  text-align: center;
+}
+.foot {
+  border-color: #383639;
+  margin-top: 22px;
+  padding-top: 16px;
+}
+.card,
+.table,
+.stats > div {
+  border-radius: 10px;
+}
+.stats strong {
+  font-family: "Pixelify Sans", monospace;
+}
+.stats > div {
+  border-top: 3px solid #d81a25;
+}
+@media (min-width: 761px) {
+  .formside {
+    padding: 34px 9%;
+  }
+  .poster .artwork {
+    height: 100%;
+    background-size: 100% auto;
+    background-position: center 26%;
+    max-height: 60vw;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+}
+@media (max-width: 760px) {
+  .login h2 {
+    margin: 10px 0 6px;
+  }
+  .login form > p {
+    margin-bottom: 16px;
+    font-size: 14px;
+  }
+  .organizer {
+    margin-top: 26px;
+    padding-top: 16px;
+    font-size: 11px;
+  }
+  .field {
+    height: 48px;
+  }
+  label {
+    margin: 13px 0;
+  }
+  .wide {
+    margin-top: 20px;
+    height: 49px;
+  }
+  .brand {
+    font-size: 21px;
+  }
+  .cube {
+    width: 36px;
+    height: 44px;
+  }
+}
+
+.credit {
+  color: #a09fa3;
+  font-size: 11px;
+  margin-top: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+@media (min-width: 761px) and (max-aspect-ratio: 1/1) {
+  .login {
+    display: block;
+  }
+  .poster {
+    height: 38vw;
+  }
+  .poster .artwork {
+    width: 100%;
+    background-size: 100% auto;
+    background-position: 50% 14%;
+    transform: none;
+    top: 0;
+  }
+  .formside {
+    padding: 28px 8%;
+  }
+}
+@media (min-width: 761px) and (min-aspect-ratio: 1/1) and (max-height: 560px) {
+  .login {
+    grid-template-columns: 43% 57%;
+  }
+  .formside {
+    padding: 20px 8%;
+  }
+  .login h2 {
+    margin: 6px 0;
+    font-size: 34px;
+  }
+  .login form > p {
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  .field {
+    height: 44px;
+  }
+  label {
+    margin: 10px 0;
+  }
+  .wide {
+    height: 44px;
+    margin-top: 14px;
+  }
+  .organizer {
+    margin-top: 20px;
+    padding-top: 12px;
+  }
+}
+@media (max-width: 760px) {
+  input {
+    min-height: 42px;
+  }
+  nav button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  header .actions {
+    overflow-wrap: anywhere;
+  }
+  textarea {
+    min-height: 180px;
+  }
+}
+.credit a {
+  display: inline;
+  color: inherit;
+  font-weight: inherit;
+  text-underline-offset: 3px;
+}
+.credit a:hover,
+.credit a:focus-visible {
+  text-decoration: underline;
+}
+@media (max-width: 400px) {
+  .login h2 {
+    font-size: 9.4vw;
   }
 }

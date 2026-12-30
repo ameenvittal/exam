@@ -1,5 +1,5 @@
 import { MongoMemoryReplSet } from "mongodb-memory-server-core";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, existsSync } from "node:fs";
 mkdirSync(".local/db", { recursive: true, mode: 0o700 });
 process.env.ORIGIN = "http://localhost:4173";
 process.env.PORT = "4173";
@@ -13,6 +13,8 @@ if (process.argv.includes("--connected")) {
     replSet: { count: 1, storageEngine: "wiredTiger" },
   });
   process.env.MONGO_URI = db.getUri("albab");
+  if (existsSync(".local/roster.txt"))
+    await (await import("./roster.js")).importRoster();
 }
 const { start } = await import("./server.js");
 await start();

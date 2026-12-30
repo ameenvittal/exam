@@ -3,28 +3,24 @@ import { createRoot } from "react-dom/client";
 
 import { get, set, del } from "idb-keyval";
 import {
-  BookOpen,
   ArrowRight,
-  UserRound,
   Hash,
   KeyRound,
   Eye,
   EyeOff,
-  ShieldCheck,
   Video,
   VideoOff,
-  WifiOff,
   CheckCircle2,
   LogOut,
   TriangleAlert,
   Play,
   Square,
   Clock3,
-  FileText,
-  Monitor,
   Unlock,
   ChevronLeft,
 } from "lucide-react";
+import "@fontsource-variable/dm-sans";
+import "@fontsource/pixelify-sans/latin-600.css";
 import "./style.css";
 const admin = location.pathname === "/admin";
 async function api(path: string, body?: any) {
@@ -47,138 +43,46 @@ const time = (v: number) => (v ? new Date(v).toLocaleTimeString() : "—");
 function Brand() {
   return (
     <div className="brand">
-      <span>
-        <BookOpen size={26} />
-      </span>
-      Albab
+      <span className="cube" aria-hidden="true" />
+      ULUL ALBAB 4.0
     </div>
   );
 }
-function Art() {
+function Organizer() {
   return (
-    <svg
-      className="art"
-      viewBox="0 0 500 480"
-      preserveAspectRatio="xMidYMax slice"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="sky" x2="0" y2="1">
-          <stop stopColor="#43817b" />
-          <stop offset="1" stopColor="#efc98b" />
-        </linearGradient>
-        <path id="arch" d="M85 480V238Q85 132 250 50Q415 132 415 238V480Z" />
-        <clipPath id="window">
-          <use href="#arch" />
-        </clipPath>
-        <pattern
-          id="grain"
-          width="36"
-          height="36"
-          patternUnits="userSpaceOnUse"
+    <footer className="organizer">
+      <span>Organized by</span>
+      <strong>DEPARTMENT OF STUDY OF RELIGION</strong>
+      <strong>DARUL HUDA ISLAMIC UNIVERSITY,</strong>
+      <div>chemmad, Kerala</div>
+      <div className="credit">
+        Made by{" "}
+        <a
+          href="https://outdotdigital.com"
+          target="_blank"
+          rel="noopener noreferrer"
         >
-          <path
-            d="M0 18L18 0 36 18 18 36Z M5 5H31V31H5Z"
-            fill="none"
-            stroke="#e7c785"
-            strokeWidth=".65"
-          />
-        </pattern>
-      </defs>
-      <rect width="500" height="480" fill="url(#grain)" opacity=".12" />
-      <g stroke="#deb977" strokeWidth="1" fill="none">
-        <use href="#arch" transform="translate(-13 -16) scale(1.052)" />
-        <use
-          href="#arch"
-          transform="translate(-25 -30) scale(1.1)"
-          opacity=".42"
-        />
-      </g>
-      <g clipPath="url(#window)">
-        <rect width="500" height="480" fill="url(#sky)" />
-        <circle cx="250" cy="223" r="65" fill="#ffdf99" />
-        {[76, 90, 104, 118, 132].map((r) => (
-          <circle
-            key={r}
-            cx="250"
-            cy="223"
-            r={r}
-            stroke="#ffe6a6"
-            opacity=".38"
-            fill="none"
-          />
-        ))}
-        <path
-          fill="#769589"
-          d="M0 210L60 202 142 254 172 232 250 281 331 220 354 235 437 170 500 220V480H0"
-        />
-        <path fill="#427774" d="M0 220Q100 225 196 285T500 250V480H0" />
-        {[90, 116, 378, 406, 344].map((x, i) => (
-          <path
-            key={x}
-            fill="#245e5c"
-            transform={"translate(" + x + " " + (267 + (i % 3) * 16) + ")"}
-            d="M0 -57Q-18 -15 -8 15H8Q18 -15 0 -57"
-          />
-        ))}
-        <path fill="#275f5b" d="M0 314Q100 355 254 298T500 263V480H0" />
-        <path
-          fill="#dfbd7c"
-          d="M234 305Q360 306 250 333T304 430H166Q110 355 235 330T234 305"
-        />
-        <g stroke="#24524d" fill="none" strokeWidth="2">
-          {[0, 1, 2].map((i) => (
-            <path
-              key={i}
-              transform={
-                "translate(" + (176 + i * 24) + " " + (162 - (i % 2) * 15) + ")"
-              }
-              d="M0 0Q7 0 10 6Q13 0 20 0"
-            />
-          ))}
-        </g>
-      </g>
-      <path fill="#104540" d="M0 286Q100 285 240 373T500 349V480H0" />
-      <path fill="#0b3735" d="M0 414Q144 432 304 355T500 304V480H0" />
-      {Array.from({ length: 14 }, (_, i) => (
-        <path
-          key={i}
-          d={
-            "M0 " +
-            (326 + i * 8) +
-            " Q120 " +
-            (310 + i * 11) +
-            " 240 " +
-            (398 + i * 7) +
-            " T500 " +
-            (370 + i * 8)
-          }
-          stroke="#93ba90"
-          opacity=".19"
-          fill="none"
-        />
-      ))}
-    </svg>
+          Outdot · Outdotdigital.com
+        </a>
+      </div>
+    </footer>
   );
 }
-function Login({ info }: { info: any }) {
+function Login() {
   const [show, see] = useState(false),
     [error, fail] = useState(""),
     [busy, send] = useState(false);
   return (
     <main className="login">
-      <section className="poster">
-        <Brand />
-        <div className="intro">
-          <small>EXAMINATION PORTAL</small>
-          <h1>
-            Online
-            <br />
-            examination
-          </h1>
-          <p>{info.title}</p>
-        </div>
-        <Art />
+      <section
+        className="poster"
+        aria-label="Ulul Albab 4.0 · All Kerala Proud Muslim Contest"
+      >
+        <div
+          className="artwork"
+          role="img"
+          aria-label="Elimination Round, 30 December 2026. First round online exam, second round reel making."
+        />
       </section>
       <section className="formside">
         <form
@@ -197,37 +101,30 @@ function Login({ info }: { info: any }) {
             }
           }}
         >
-          <div className="round">{admin ? <ShieldCheck /> : <BookOpen />}</div>
-          <h2>{admin ? "Admin sign in" : "Student sign in"}</h2>
+          <div className="kicker">
+            <span aria-hidden="true" /> {admin ? "ADMIN PORTAL" : "ROUND 01"}{" "}
+            <i /> ONLINE EXAM
+          </div>
+          <h2>{admin ? "Admin sign in" : "Candidate sign in"}</h2>
           <p>
             {admin
               ? "Enter the superadmin password."
-              : "Enter your details to join the exam."}
+              : "Enter your registration code and exam code."}
           </p>
           {!admin && (
             <>
               <label>
-                Full name
-                <div className="field">
-                  <UserRound />
-                  <input
-                    required
-                    name="name"
-                    autoComplete="name"
-                    maxLength={100}
-                    placeholder="Enter your full name"
-                  />
-                </div>
-              </label>
-              <label>
-                Registration number
+                Registration code
                 <div className="field">
                   <Hash />
                   <input
                     required
                     name="reg"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    autoComplete="off"
                     maxLength={48}
-                    placeholder="Enter your registration number"
+                    placeholder="Enter your registration code"
                   />
                 </div>
               </label>
@@ -263,9 +160,10 @@ function Login({ info }: { info: any }) {
           </button>
           {admin && (
             <div className="foot">
-              <a href="/">Student sign in</a>
+              <a href="/">Candidate sign in</a>
             </div>
           )}
+          <Organizer />
         </form>
       </section>
     </main>
@@ -275,6 +173,7 @@ function Login({ info }: { info: any }) {
 // WebRTC carries video. Short-lived MongoDB offers allow either peer
 // to reconnect through any Vercel function instance.
 function useCamera(view: any, flag: () => void) {
+  const [direct, setDirect] = useState(false);
   const [live, setLive] = useState(false),
     video = useRef<HTMLVideoElement>(null);
   const connection = useRef<RTCPeerConnection | null>(null);
@@ -313,6 +212,11 @@ function useCamera(view: any, flag: () => void) {
     async function begin() {
       const { ice } = await signal({});
       if (closed) return;
+      setDirect(
+        !ice.some((entry: RTCIceServer) =>
+          [entry.urls].flat().some((url) => /^turns?:/.test(url)),
+        ),
+      );
       p = new RTCPeerConnection({ iceServers: ice });
       connection.current = p;
       p.onconnectionstatechange = () => {
@@ -367,7 +271,7 @@ function useCamera(view: any, flag: () => void) {
         setLive(false);
       });
   }, [key, description]);
-  return { live, video };
+  return { live, video, direct };
 }
 function Header({ children }: { children?: React.ReactNode }) {
   return (
@@ -794,6 +698,7 @@ function Student({ init }: { init: any }) {
           </>
         )}
       </main>
+      <Organizer />
     </>
   );
 }
@@ -802,7 +707,7 @@ function Dashboard({ init }: { init: any }) {
     [detail, show] = useState<any>(),
     [error, fail] = useState(""),
     [watching, watch] = useState("");
-  const { video, live } = useCamera(
+  const { video, live, direct } = useCamera(
     d.camera && watching === d.view?.reg ? d.view : null,
     () => {},
   );
@@ -830,7 +735,7 @@ function Dashboard({ init }: { init: any }) {
     if (
       action === "transfer" &&
       !confirm(
-        "Verified this student independently? Unsynced work on their previous device cannot transfer.",
+        "Verified this candidate independently? Unsynced work on their previous device cannot transfer.",
       )
     )
       return;
@@ -919,13 +824,20 @@ function Dashboard({ init }: { init: any }) {
                 Stop viewing
               </button>
             </div>
+            {direct && (
+              <p>
+                {live
+                  ? "Direct camera connection"
+                  : "Relay unavailable. Trying a direct camera connection."}
+              </p>
+            )}
             <video ref={video} muted autoPlay playsInline />
           </section>
         )}
         <section className="table">
-          <h3>Students</h3>
+          <h3>Candidates</h3>
           {!rows.length ? (
-            <p>Students will appear here when they sign in.</p>
+            <p>Candidates will appear here when they sign in.</p>
           ) : (
             rows.map((a) => (
               <div className="row" key={a.reg}>
@@ -1033,13 +945,14 @@ function Dashboard({ init }: { init: any }) {
           </div>
         )}
       </main>
+      <Organizer />
     </>
   );
 }
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
   try {
-    const info = await api("info");
+    await api("info");
     try {
       const d = await api(admin ? "dashboard" : "me");
       if (d.pending) {
@@ -1076,7 +989,7 @@ async function boot() {
         );
       else root.render(<Student init={d} />);
     } catch {
-      root.render(<Login info={info} />);
+      root.render(<Login />);
     }
   } catch {
     root.render(

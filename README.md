@@ -13,7 +13,8 @@
 | ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. New logins revoke the previous admin session. Sessions expire after eight hours. |
 | EXAM_CODE | Student code. At least five characters, preferably a long random value. Set it before Start. The code is pinned at Start. |
 | ORIGIN | Exact HTTPS site origin, without a trailing slash. Set this explicitly for custom domains and preview URLs. Otherwise the server uses VERCEL_PROJECT_PRODUCTION_URL. Use one canonical origin. |
-| TURN_URL and TURN_SECRET | Comma-separated TURN URLs and a TURN REST shared secret. Supply both for reliable live video on restrictive networks. Without them, only direct WebRTC connections work. |
+| TURN_KEY_ID and TURN_KEY_API_TOKEN | The ID and secret of one active Cloudflare Realtime TURN key. Only the authorized participants get short-lived credentials. If unavailable, the camera tries a direct connection. |
+| TURN_URL and TURN_SECRET | Optional alternative for a compatible shared-secret TURN server. |
 
 Never share ADMIN_PASSWORD with students. The public page has no admin link. The admin URL still requires authentication. Only EXAM_CODE should be given to students.
 
@@ -25,7 +26,13 @@ Use Node.js 24, npm ci and a private .env. Both development commands serve http:
 - npm run connected uses the database in .env, including real student records. Avoid a second local instance connected to production during a real exam.
 - npm start serves a prebuilt application using the supplied environment and ORIGIN.
 
-Replace the sample paper in paper.json and the placeholder Brand in main.tsx before launch. Set a new unique paper ID whenever the paper changes or a new sitting is required. Restarting does not reset a sitting. Limit each answer to 30,000 UTF-16 units and the combined JSON answers to 1.8 MB.
+Replace the sample paper in paper.json before launch. Set a new unique paper ID whenever the paper changes or a new sitting is required. Restarting does not reset a sitting. Limit each answer to 30,000 UTF-16 units and the combined JSON answers to 1.8 MB.
+
+## Candidate registration
+
+Student login takes a registration code and shared exam code. The name comes from the private rosters collection. An unknown registration code cannot create an attempt. Access codes are case insensitive, the exam code is case sensitive.
+
+For each new paper ID, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the Vite assets directory or the Vercel build. Local practice mode can import the private text file into its own database.
 
 ## Tests
 
