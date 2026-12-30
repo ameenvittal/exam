@@ -181,7 +181,7 @@ function useCamera(view: any, flag: () => void, admin = false) {
   const connection = useRef<RTCPeerConnection | null>(null);
   const key = view?.key,
     description = view?.description?.sdp,
-    failed = view?.failed;
+    failed = !!view?.failed;
   const last = useRef(Date.now());
   useEffect(() => {
     last.current = Date.now();
@@ -193,7 +193,13 @@ function useCamera(view: any, flag: () => void, admin = false) {
       media: MediaStream | undefined,
       p: RTCPeerConnection | undefined;
     const signal = (body: any) =>
-      api("signal", { key, reg:view.reg,version:view.version, role: admin ? "admin" : "student", ...body });
+      api("signal", {
+        key,
+        reg: view.reg,
+        version: view.version,
+        role: admin ? "admin" : "student",
+        ...body,
+      });
     function close() {
       closed = true;
       media?.getTracks().forEach((t) => t.stop());
@@ -223,17 +229,26 @@ function useCamera(view: any, flag: () => void, admin = false) {
       connection.current = p;
       p.onconnectionstatechange = () => {
         if (p?.connectionState === "failed") failure();
-        if(admin&&!closed)setLive(p?.connectionState==="connected");
+        if (admin && !closed) setLive(p?.connectionState === "connected");
       };
       if (admin) {
         p.ontrack = (e) => {
-          if (video.current) video.current.srcObject = e.streams[0];
+          if (video.current) {
+            video.current.srcObject = e.streams[0];
+            video.current.play().catch(() => {});
+          }
         };
         await p.setRemoteDescription({ type: "offer", sdp: description });
         await p.setLocalDescription(await p.createAnswer());
       } else {
         media = await navigator.mediaDevices.getUserMedia({
-          video: view.grid?{width:{ideal:256},height:{ideal:144},frameRate:{ideal:5,max:8}}:{ width: { ideal: 480 }, frameRate: { ideal: 12 } },
+          video: view.grid
+            ? {
+                width: { ideal: 256 },
+                height: { ideal: 144 },
+                frameRate: { ideal: 5, max: 8 },
+              }
+            : { width: { ideal: 480 }, frameRate: { ideal: 12 } },
           audio: false,
         });
         if (closed) {
@@ -242,10 +257,13 @@ function useCamera(view: any, flag: () => void, admin = false) {
         }
         setLive(true);
         for (const track of media.getTracks()) {
-          const sender=p.addTrack(track, media);
-          if(view.grid){
-            const params=sender.getParameters()
-            if(params.encodings?.length){params.encodings[0].maxBitrate=100000;await sender.setParameters(params).catch(()=>{})}
+          const sender = p.addTrack(track, media);
+          if (view.grid) {
+            const params = sender.getParameters();
+            if (params.encodings?.length) {
+              params.encodings[0].maxBitrate = 100000;
+              await sender.setParameters(params).catch(() => {});
+            }
           }
           track.onended = failure;
         }
@@ -378,7 +396,7 @@ function Student({ init }: { init: any }) {
           warn(s.warnings);
         }
         store();
-        if (more) {
+        if (more && !d.student.adminPaused) {
           s.again = true;
           if (action === "submit") fail("Finish syncing before submitting.");
         }
@@ -408,6 +426,20 @@ function Student({ init }: { init: any }) {
         ) {
           throw Error("Session unavailable");
         }
+        if (
+          s.data.phase === "ended" &&
+          d.phase === "open" &&
+          !s.events.length
+        ) {
+          location.reload();
+          return;
+        }
+        if (
+          s.data.student.adminPaused &&
+          !d.student.adminPaused &&
+          d.student.status === "writing"
+        )
+          resume(true);
         s.clock = d.now - performance.now();
         if (!d.student.locked && !s.events.length) s.localLock = false;
         if (d.phase === "ended" || d.student.status === "submitted") {
@@ -490,6 +522,7 @@ function Student({ init }: { init: any }) {
       if (
         !s.ready ||
         d.phase !== "open" ||
+        d.student.adminPaused ||
         d.student.status !== "writing" ||
         s.paused ||
         s.localLock ||
@@ -528,9 +561,14 @@ function Student({ init }: { init: any }) {
       if (
         !s.sending &&
         navigator.onLine &&
-        (s.events.length || s.dirty || s.data.phase !== "ended")
-      )
+        (s.events.length ||
+          s.dirty ||
+          s.data.phase !== "ended" ||
+          Date.now() - (s.lastClosedPoll || 0) > 14000)
+      ) {
+        s.lastClosedPoll = Date.now();
         sync("", true);
+      }
     }, 5000);
     return () => {
       clearInterval(tick);
@@ -559,6 +597,7 @@ function Student({ init }: { init: any }) {
     store();
     await sync(writing ? "" : "begin", true);
   }
+  const [dismissed, dismiss] = useState(0);
   const done = data.phase === "ended" || a.status === "submitted";
   return (
     <>
@@ -573,6 +612,24 @@ function Student({ init }: { init: any }) {
         </span>
       </Header>
       <main className="student">
+        {a.messages?.some((x: any) => x.time > dismissed) && (
+          <section className="notice" role="status">
+            <b>Message from administrator</b>
+            {a.messages
+              .filter((m: any) => m.time > dismissed)
+              .map((m: any, i: number) => (
+                <p key={i}>
+                  {time(m.time)} · {m.text}
+                </p>
+              ))}
+            <button
+              className="light"
+              onClick={() => dismiss(a.messages.at(-1).time)}
+            >
+              Dismiss
+            </button>
+          </section>
+        )}
         {error && <p role="alert">{error}</p>}
         {!ready ? (
           <p>Restoring answers…</p>
@@ -590,6 +647,14 @@ function Student({ init }: { init: any }) {
                 : "Your submission is on file."}
             </p>
             <b>{status}</b>
+          </section>
+        ) : a.adminPaused ? (
+          <section className="card">
+            <h2>Paused by administrator</h2>
+            <p>
+              Keep this page open. You can resume when the administrator
+              releases your attempt.
+            </p>
           </section>
         ) : locked || paused || mustResume ? (
           <section className="card">
@@ -877,46 +942,121 @@ function Roster({ rows, closed, reload, reset }: any) {
   );
 }
 
-function CameraTile({person,view}:any){
- const {video,live}=useCamera(view,()=>{},true)
- const status=person.status!=="writing"?person.status:!person.online?"Offline":view?.failed?"Camera unavailable":live?"Live":"Connecting…"
- return <article className="tile">
- <video ref={video} muted autoPlay playsInline aria-label={person.name}/>
- <span className={status==="Live"?"streaming":""}>{status}</span>
- <b>{person.name}</b><small>{person.reg}{person.locked?" · Locked":""}</small>
- </article>
+function CameraTile({ person, view }: any) {
+  const { video, live } = useCamera(view, () => {}, true);
+  const status =
+    person.status !== "writing"
+      ? person.status
+      : !person.online
+        ? "Offline"
+        : view?.failed
+          ? "Camera unavailable"
+          : live
+            ? "Live"
+            : "Connecting…";
+  return (
+    <article className="tile">
+      <video ref={video} muted autoPlay playsInline aria-label={person.name} />
+      <span className={status === "Live" ? "streaming" : ""}>{status}</span>
+      <b>{person.name}</b>
+      <small>
+        {person.reg}
+        {person.locked ? " · Locked" : ""}
+      </small>
+    </article>
+  );
 }
-function Monitoring({rows,enabled,phase,toggle}:any){
- const [feeds,setFeeds]=useState<any>({}),[error,fail]=useState(""),[retry,restart]=useState(0)
- useEffect(()=>{
- if(!enabled||phase!=="open")return
- const room=crypto.randomUUID()
- let done=false,timer:any,cache:any={}
- const stop=()=>api("monitor",{room,stop:true}).catch(()=>{})
- async function refresh(){
- try{
- const known=Object.fromEntries(Object.values(cache).map((v:any)=>[v.key,v.version]))
- const {views}=await api("monitor",{room,known})
- if(done){void stop();return}
- const next:any={}
- for(const v of views){
- const prev=cache[v.reg]
- next[v.reg]=prev?.key===v.key&&prev.version===v.version?{...prev,...v}:v
- }
- cache=next;setFeeds(next);fail("")
- }catch(e:any){if(!done)fail(e.message)}
- if(!done)timer=setTimeout(refresh,2500)
- }
- void refresh()
- return ()=>{done=true;clearTimeout(timer);void stop()}
- },[enabled,phase,retry])
- if(phase!=="open")return <p>Live monitoring is available while the exam is open.</p>
- if(!enabled)return <div><p>Enable cameras to request live video from all candidates who are writing. Audio is off.</p><button onClick={toggle}>Enable cameras</button></div>
- return <><div className="bar"><h3>Monitoring · {rows.filter((a:any)=>a.status==="writing").length} writing</h3>
- <button className="light" onClick={()=>{setFeeds({});restart(n=>n+1)}}>Reconnect all</button></div>
- {error&&<p role="alert">{error}</p>}
- {!rows.length&&<p>Video tiles will appear here as candidates join.</p>}
- <div className="cameras">{rows.map((a:any)=><CameraTile key={a.attemptId} person={a} view={a.status==="writing"&&a.online?feeds[a.reg]:null}/>)}</div></>
+function Monitoring({ rows, enabled, phase, toggle }: any) {
+  const [feeds, setFeeds] = useState<any>({}),
+    [error, fail] = useState(""),
+    [retry, restart] = useState(0);
+  useEffect(() => {
+    if (!enabled || phase !== "open") return;
+    const room = crypto.randomUUID();
+    let done = false,
+      timer: any,
+      cache: any = {};
+    const stop = () => api("monitor", { room, stop: true }).catch(() => {});
+    async function refresh() {
+      try {
+        const known = Object.fromEntries(
+          Object.values(cache).map((v: any) => [v.key, v.version]),
+        );
+        const { views } = await api("monitor", { room, known });
+        if (done) {
+          void stop();
+          return;
+        }
+        const next: any = {};
+        for (const v of views) {
+          const prev = cache[v.reg];
+          next[v.reg] =
+            prev?.key === v.key && prev.version === v.version
+              ? { ...prev, ...v }
+              : v;
+        }
+        cache = next;
+        setFeeds(next);
+        fail("");
+      } catch (e: any) {
+        if (!done) fail(e.message);
+      }
+      if (!done) timer = setTimeout(refresh, 2500);
+    }
+    void refresh();
+    return () => {
+      done = true;
+      clearTimeout(timer);
+      void stop();
+    };
+  }, [enabled, phase, retry]);
+  if (phase !== "open")
+    return <p>Live monitoring is available while the exam is open.</p>;
+  if (!enabled)
+    return (
+      <div>
+        <p>
+          Enable cameras to request live video from all candidates who are
+          writing. Audio is off.
+        </p>
+        <button onClick={toggle}>Enable cameras</button>
+      </div>
+    );
+  return (
+    <>
+      <div className="bar">
+        <h3>
+          Monitoring · {rows.filter((a: any) => a.status === "writing").length}{" "}
+          writing
+        </h3>
+        <button
+          className="light"
+          onClick={() => {
+            setFeeds({});
+            restart((n) => n + 1);
+          }}
+        >
+          Reconnect all
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!rows.length && <p>Video tiles will appear here as candidates join.</p>}
+      <div className="cameras">
+        {[...rows]
+          .sort(
+            (a, b) =>
+              Number(b.status === "writing") - Number(a.status === "writing"),
+          )
+          .map((a: any) => (
+            <CameraTile
+              key={a.attemptId}
+              person={a}
+              view={a.status === "writing" && a.online ? feeds[a.reg] : null}
+            />
+          ))}
+      </div>
+    </>
+  );
 }
 
 function Dashboard({ init }: { init: any }) {
@@ -966,7 +1106,52 @@ function Dashboard({ init }: { init: any }) {
     }
   }
   const rows: any[] = d.rows;
-  const [list, setList] = useState(false),[monitor,monitoring]=useState(false);
+  const [list, setList] = useState(false),
+    [monitor, monitoring] = useState(false);
+  const [recipient, compose] = useState<any>(),
+    [message, setMessage] = useState(""),
+    [sending, busy] = useState(false),
+    [search, filter] = useState("");
+  async function manage(a: any, action: string) {
+    busy(true);
+    try {
+      await api("control", {
+        action,
+        reg: a.reg,
+        attemptId: a.attemptId,
+        message: action === "message" ? message : undefined,
+      });
+      if (action === "message") compose(null);
+      await reload();
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      busy(false);
+    }
+  }
+  async function clearAll() {
+    const phrase = "CLEAR " + rows.length;
+    const confirmation = prompt(
+      "Permanently delete all " +
+        rows.length +
+        " attempts, including answers, submissions, warnings and device access? The candidate list stays. This cannot be undone. Type " +
+        phrase +
+        " to confirm.",
+    );
+    if (confirmation !== phrase) return;
+    try {
+      await api("control", {
+        action: "clear",
+        confirmation,
+        ids: rows.map((a) => a.attemptId),
+      });
+      show(null);
+      watch("");
+      await reload();
+    } catch (e: any) {
+      alert(e.message);
+    }
+  }
   async function reset(a: any) {
     if (
       !confirm(
@@ -1024,7 +1209,22 @@ function Dashboard({ init }: { init: any }) {
                 <Square /> End exam
               </button>
             ) : (
-              <b>Closed at {time(d.end)}</b>
+              <>
+                <b>Closed at {time(d.end)}</b>
+                <button
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "Reopen the exam? Automatically submitted candidates can continue with saved answers. Manually submitted essays stay final.",
+                      )
+                    )
+                      control("reopen");
+                  }}
+                >
+                  <Play />
+                  Reopen exam
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1080,20 +1280,42 @@ function Dashboard({ init }: { init: any }) {
         <section className="table">
           <div className="actions">
             <button
-              className={list||monitor ? "light" : ""}
-              onClick={() => {monitoring(false);setList(false)}}
+              className={list || monitor ? "light" : ""}
+              onClick={() => {
+                monitoring(false);
+                setList(false);
+              }}
             >
               Attempts
             </button>
             <button
               className={list ? "" : "light"}
-              onClick={() => {monitoring(false);setList(true)}}
+              onClick={() => {
+                monitoring(false);
+                setList(true);
+              }}
             >
               Candidate list
             </button>
-            <button className={monitor?"":"light"} onClick={()=>{watch("");setList(false);monitoring(true)}}><Video/> Monitoring</button>
+            <button
+              className={monitor ? "" : "light"}
+              onClick={() => {
+                watch("");
+                setList(false);
+                monitoring(true);
+              }}
+            >
+              <Video /> Monitoring
+            </button>
           </div>
-          {monitor?<Monitoring rows={rows} enabled={d.camera} phase={d.phase} toggle={()=>control("camera")}/>:list ? (
+          {monitor ? (
+            <Monitoring
+              rows={rows}
+              enabled={d.camera}
+              phase={d.phase}
+              toggle={() => control("camera")}
+            />
+          ) : list ? (
             <Roster
               rows={rows}
               closed={d.phase === "ended"}
@@ -1102,91 +1324,231 @@ function Dashboard({ init }: { init: any }) {
             />
           ) : (
             <>
+              <div className="bar attemptTools">
+                <input
+                  aria-label="Search attempts"
+                  type="search"
+                  placeholder="Search by name or code"
+                  value={search}
+                  onChange={(e) => filter(e.target.value)}
+                />
+                {rows.length > 0 && (
+                  <button
+                    className="light"
+                    disabled={d.phase === "open"}
+                    title="Close the exam before clearing all attempts"
+                    onClick={clearAll}
+                  >
+                    Clear all attempts ({rows.length})
+                  </button>
+                )}
+              </div>
+              <p className="keynote">
+                Elapsed time runs from sign-in to submission. ≈ Estimated
+                sign-in · — Unavailable
+                {d.phase === "open"
+                  ? " · Close the exam to clear all attempts."
+                  : ""}
+              </p>
               {!rows.length ? (
                 <p>Candidates will appear here when they sign in.</p>
               ) : (
-                rows.map((a) => (
-                  <div className="row" key={a.reg}>
-                    <div>
-                      <b>{a.name}</b>
-                      <p>{a.reg}</p>
-                    </div>
-                    <div>
-                      {a.online ? "● Online" : "Offline"} · {a.status}
-                      <p>Saved {time(a.saved)}</p>
-                    </div>
-                    <div>
-                      {a.warnings} warnings{a.locked && " · Locked"}
-                      {a.late && " · Late sync"}
-                      {a.flags.camera && " · Camera unavailable"}
-                      {a.flags.fullscreen && " · No fullscreen"}
-                    </div>
-                    <div className="actions">
-                      {a.request && (
-                        <>
-                          Request from {a.request}
-                          <button onClick={() => control("transfer", a.reg)}>
-                            Approve device
-                          </button>
-                          <button
-                            className="light"
-                            onClick={() => control("deny", a.reg)}
+                rows
+                  .filter((a) =>
+                    (a.name + " " + a.reg)
+                      .toLowerCase()
+                      .includes(search.trim().toLowerCase()),
+                  )
+                  .map((a) => (
+                    <div className="row attempt" key={a.attemptId}>
+                      <div className="identity">
+                        <b>{a.name}</b>
+                        <p>{a.reg}</p>
+                        <span className={a.online ? "online" : ""}>
+                          {a.online ? "● Online" : "○ Offline"}
+                        </span>{" "}
+                        ·{" "}
+                        {a.status === "submitted"
+                          ? a.auto
+                            ? "Auto-submitted"
+                            : "Submitted"
+                          : a.adminPaused
+                            ? "Paused"
+                            : a.status}
+                      </div>
+                      <dl className="timings">
+                        {[
+                          ["Signed in", (a.joined ? "" : "≈ ") + time(a.login)],
+                          [
+                            "Elapsed",
+                            Math.max(
+                              0,
+                              Math.floor(
+                                ((a.submitted || d.now) - a.login) / 60000,
+                              ),
+                            ) + " min",
+                          ],
+                          ["Started", time(a.began)],
+                          ["Last seen", time(a.seen)],
+                          ["Last save", time(a.saved)],
+                          ["Submitted", time(a.submitted)],
+                          ["Words", a.words ?? (a.saved ? "—" : 0)],
+                          ["Revisions", a.revision],
+                          ["Device changes", a.generation - 1],
+                        ].map(([label, value]) => (
+                          <div
+                            key={label}
+                            title={
+                              label === "Signed in"
+                                ? new Date(a.login).toLocaleString()
+                                : undefined
+                            }
                           >
-                            Deny
-                          </button>
-                        </>
-                      )}
-                      {a.locked && a.status !== "submitted" && (
-                        <button onClick={() => control("unlock", a.reg)}>
-                          <Unlock />
-                          Unlock
-                        </button>
-                      )}
-                      {a.online &&
-                        a.cameraReady &&
-                        d.camera &&
-                        a.status === "writing" && (
-                          <button
-                            className="light"
-                            onClick={() => {
-                              watch(a.reg);
-                              control("watch", a.reg);
-                              window.scrollTo(0, 0);
-                            }}
-                          >
-                            <Video />
-                            View
+                            <dt>{label}</dt>
+                            <dd>{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <div className="marks">
+                        <b>{a.warnings} warnings</b>
+                        {a.locked && <span>Locked</span>}
+                        {a.adminPaused && <span>Admin pause</span>}
+                        {a.late && <span>Late sync</span>}
+                        {a.flags.camera && <span>Camera unavailable</span>}
+                        {a.flags.fullscreen && <span>No fullscreen</span>}
+                        {a.request && <span>Device requested</span>}
+                        {!a.locked &&
+                          !a.adminPaused &&
+                          !a.late &&
+                          !a.flags.camera &&
+                          !a.flags.fullscreen &&
+                          !a.request && <p>No flags</p>}
+                      </div>
+                      <div className="actions">
+                        {a.status !== "submitted" && (
+                          <>
+                            <button
+                              className="light"
+                              onClick={() =>
+                                manage(a, a.adminPaused ? "resume" : "pause")
+                              }
+                            >
+                              {a.adminPaused ? "Resume" : "Pause"}
+                            </button>
+                            <button
+                              className="light"
+                              onClick={() => {
+                                compose(a);
+                                setMessage("");
+                              }}
+                            >
+                              Message
+                            </button>
+                          </>
+                        )}
+                        {a.request && (
+                          <>
+                            Request from {a.request}
+                            <button onClick={() => control("transfer", a.reg)}>
+                              Approve device
+                            </button>
+                            <button
+                              className="light"
+                              onClick={() => control("deny", a.reg)}
+                            >
+                              Deny
+                            </button>
+                          </>
+                        )}
+                        {a.locked && a.status !== "submitted" && (
+                          <button onClick={() => control("unlock", a.reg)}>
+                            <Unlock />
+                            Unlock
                           </button>
                         )}
-                      <button
-                        className="light"
-                        onClick={async () => {
-                          try {
-                            show({
-                              ...(await api(
-                                "review?reg=" + encodeURIComponent(a.reg),
-                              )),
-                              name: a.name,
-                            });
-                          } catch (e: any) {
-                            fail(e.message);
-                          }
-                        }}
-                      >
-                        Review
-                      </button>
-                      {d.phase !== "ended" && (
-                        <button className="light" onClick={() => reset(a)}>
-                          Reset attempt
+                        {a.online &&
+                          a.cameraReady &&
+                          d.camera &&
+                          a.status === "writing" && (
+                            <button
+                              className="light"
+                              onClick={() => {
+                                watch(a.reg);
+                                control("watch", a.reg);
+                                window.scrollTo(0, 0);
+                              }}
+                            >
+                              <Video />
+                              View
+                            </button>
+                          )}
+                        <button
+                          className="light"
+                          onClick={async () => {
+                            try {
+                              show({
+                                ...(await api(
+                                  "review?reg=" + encodeURIComponent(a.reg),
+                                )),
+                                name: a.name,
+                              });
+                            } catch (e: any) {
+                              fail(e.message);
+                            }
+                          }}
+                        >
+                          Review
                         </button>
-                      )}
+                        {
+                          <button className="light" onClick={() => reset(a)}>
+                            Reset attempt
+                          </button>
+                        }
+                      </div>
                     </div>
-                  </div>
-                ))
+                  ))
               )}
             </>
           )}{" "}
         </section>
+        {recipient && (
+          <div className="overlay">
+            <form
+              role="dialog"
+              aria-label="Private message"
+              className="card private"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void manage(recipient, "message");
+              }}
+            >
+              <h3>
+                Message {recipient.name} · {recipient.reg}
+              </h3>
+              <textarea
+                autoFocus
+                required
+                aria-label="Private message text"
+                placeholder="Write a private message…"
+                maxLength={500}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+              <div className="actions">
+                <button disabled={sending || !message.trim()}>
+                  Send message
+                </button>
+                <button
+                  className="light"
+                  type="button"
+                  onClick={() => compose(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
         {detail && (
           <div className="overlay">
             <section className="card">
@@ -1195,8 +1557,18 @@ function Dashboard({ init }: { init: any }) {
                 Back
               </button>
               <h2>{detail.name}</h2>
+              {detail.messages?.length > 0 && (
+                <>
+                  <h3>Recent admin messages</h3>
+                  {detail.messages.map((m: any, i: number) => (
+                    <p key={i}>
+                      {time(m.time)} · {m.text}
+                    </p>
+                  ))}
+                </>
+              )}
               <h3>Incident history</h3>
-              {!detail.incidents.length && <p>No departures recorded.</p>}
+              {!detail.incidents.length && <p>No incidents recorded.</p>}
               {detail.incidents.map((x: any, i: number) => (
                 <p key={i}>
                   {time(x.time)} · {x.reason}

@@ -124,6 +124,8 @@ export async function start({ database } = {}) {
     });
     const safe = (a) => ({
       draftId: hash(a.session),
+      adminPaused: !!a.adminPaused,
+      messages: a.messages || [],
       reg: a.reg,
       name: a.name,
       generation: a.generation,
@@ -167,6 +169,7 @@ export async function start({ database } = {}) {
             $set: {
               status: "submitted",
               submitted: end,
+              beforeClose: "$status",
               original: "$answers",
               auto: true,
             },
@@ -410,6 +413,7 @@ export async function start({ database } = {}) {
             name: name.trim(),
             session: hash(s),
             generation: 1,
+            joined: Date.now(),
             status: "ready",
             warnings: 0,
             locked: false,
@@ -447,46 +451,117 @@ export async function start({ database } = {}) {
       session(res, "sid", s);
       return { pending: !!a };
     });
-    const feeds=db.collection("cameraSignals")
-    await feeds.createIndex({expiresAt:1},{expireAfterSeconds:0})
-    const feedKey=(v,a)=>hash([v.key,a._id,a.generation].join(":"))
-    async function candidateView(exam,a){
-      const v=exam.view
-      if(!v?.grid)return viewState(exam,a)
-      if(!exam.camera||v.until<=Date.now()||!activeAdmin(exam,v.owner)||a.status!=="writing")return null
-      const key=feedKey(v,a)
-      const feed=await feeds.findOne({_id:key},{projection:{answer:1,failed:1}})
-      return {grid:true,key,reg:a.reg,description:feed?.answer,failed:feed?.failed}
+    const feeds = db.collection("cameraSignals");
+    await feeds.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    const feedKey = (v, a) => hash([v.key, a._id, a.generation].join(":"));
+    async function candidateView(exam, a) {
+      const v = exam.view;
+      if (!v?.grid) return viewState(exam, a);
+      if (
+        !exam.camera ||
+        v.until <= Date.now() ||
+        !activeAdmin(exam, v.owner) ||
+        a.status !== "writing"
+      )
+        return null;
+      const key = feedKey(v, a);
+      const feed = await feeds.findOne(
+        { _id: key },
+        { projection: { answer: 1, failed: 1 } },
+      );
+      return {
+        grid: true,
+        key,
+        reg: a.reg,
+        description: feed?.answer,
+        failed: feed?.failed,
+      };
     }
-    app.post("/api/monitor",async req=>{
-      const exam=await state()
-      authorize(req,exam)
-      const {room,stop,known}=req.body
-      check(typeof room==="string"&&/^[a-f0-9-]{36}$/.test(room), "Invalid monitoring session",400)
-      const owner=adminHash(req.cookies.admin)
-      const current={...adminFilter(req),"view.owner":owner,"view.room":room}
-      if(stop){
-        await exams.updateOne(current,{$set:{view:null}})
-        return {ok:true}
+    app.post("/api/monitor", async (req) => {
+      const exam = await state();
+      authorize(req, exam);
+      const { room, stop, known } = req.body;
+      check(
+        typeof room === "string" && /^[a-f0-9-]{36}$/.test(room),
+        "Invalid monitoring session",
+        400,
+      );
+      const owner = adminHash(req.cookies.admin);
+      const current = {
+        ...adminFilter(req),
+        "view.owner": owner,
+        "view.room": room,
+      };
+      if (stop) {
+        await exams.updateOne(current, { $set: { view: null } });
+        return { ok: true };
       }
-      const now=Date.now()
-      check(exam.camera&&exam.phase==="open","Enable the camera during an open exam.",409)
-      let v=exam.view
-      if(!v||v.until<=now||!activeAdmin(exam,v.owner)||v.room!==room){
-        check(!v||v.until<=now||!activeAdmin(exam,v.owner)||v.owner===owner,"Another admin is using camera monitoring.",409)
-        const prior=v
-        v={grid:true,key:token(),room,owner,until:now+20000}
-        const result=await exams.updateOne({...adminFilter(req),phase:"open",camera:true,...(prior?{"view.key":prior.key}:{view:null})},{$set:{view:v},$push:audit("monitor")})
-        check(result.matchedCount,"Camera state changed. Retrying.",409)
-      }else if(v.until<now+12000){
-        const result=await exams.updateOne({...current,"view.key":v.key},{$set:{"view.until":now+20000}})
-        check(result.matchedCount)
+      const now = Date.now();
+      check(
+        exam.camera && exam.phase === "open",
+        "Enable the camera during an open exam.",
+        409,
+      );
+      let v = exam.view;
+      if (
+        !v ||
+        v.until <= now ||
+        !activeAdmin(exam, v.owner) ||
+        v.room !== room
+      ) {
+        check(
+          !v ||
+            v.until <= now ||
+            !activeAdmin(exam, v.owner) ||
+            v.owner === owner,
+          "Another admin is using camera monitoring.",
+          409,
+        );
+        const prior = v;
+        v = { grid: true, key: token(), room, owner, until: now + 20000 };
+        const result = await exams.updateOne(
+          {
+            ...adminFilter(req),
+            phase: "open",
+            camera: true,
+            ...(prior ? { "view.key": prior.key } : { view: null }),
+          },
+          { $set: { view: v }, $push: audit("monitor") },
+        );
+        check(result.matchedCount, "Camera state changed. Retrying.", 409);
+      } else if (v.until < now + 12000) {
+        const result = await exams.updateOne(
+          { ...current, "view.key": v.key },
+          { $set: { "view.until": now + 20000 } },
+        );
+        check(result.matchedCount);
       }
-      const peers=await attempts.find({exam:id,status:"writing"},{projection:{reg:1,generation:1}}).toArray()
-      const map=new Map(peers.map(a=>[feedKey(v,a),a.reg]))
-      const records=await feeds.find({_id:{$in:[...map.keys()]}},{projection:{offer:1,failed:1,version:1}}).toArray()
-      return {views:records.map(f=>({grid:true,version:f.version,reg:map.get(f._id),key:f._id,failed:f.failed,...(known?.[f._id]===f.version && f.version ? {}:{description:f.offer})}))}
-    })
+      const peers = await attempts
+        .find(
+          { exam: id, status: "writing" },
+          { projection: { reg: 1, generation: 1 } },
+        )
+        .toArray();
+      const map = new Map(peers.map((a) => [feedKey(v, a), a.reg]));
+      const records = await feeds
+        .find(
+          { _id: { $in: [...map.keys()] } },
+          { projection: { offer: 1, failed: 1, version: 1 } },
+        )
+        .toArray();
+      return {
+        views: records.map((f) => ({
+          grid: true,
+          version: f.version,
+          reg: map.get(f._id),
+          key: f._id,
+          failed: f.failed,
+          ...(known?.[f._id] === f.version && f.version
+            ? {}
+            : { description: f.offer }),
+        })),
+      };
+    });
     function viewState(exam, a) {
       const v = exam.view;
       if (
@@ -573,6 +648,15 @@ export async function start({ database } = {}) {
               reg: 1,
               status: 1,
               late: 1,
+              joined: 1,
+              began: 1,
+              submitted: 1,
+              auto: 1,
+              adminPaused: 1,
+              generation: 1,
+              revision: 1,
+              words: 1,
+              lastClosure: 1,
               flags: 1,
               saved: 1,
               locked: 1,
@@ -585,7 +669,8 @@ export async function start({ database } = {}) {
         )
         .toArray();
       if (
-        exam.view && !exam.view.grid &&
+        exam.view &&
+        !exam.view.grid &&
         ownsView(req, exam) &&
         exam.view.until > Date.now() &&
         exam.view.until < Date.now() + 12000
@@ -599,6 +684,7 @@ export async function start({ database } = {}) {
         view: !exam.view?.grid && ownsView(req, exam) ? viewState(exam) : null,
         rows: rows.map(({ pending, _id, ...a }) => ({
           attemptId: _id.toString(),
+          login: a.joined ?? _id.getTimestamp().getTime(),
           ...a,
           online: a.seen > Date.now() - 25000,
           cameraReady: exam.camera,
@@ -613,8 +699,10 @@ export async function start({ database } = {}) {
       check(a);
       return {
         incidents: a.incidents,
+        messages: a.messages || [],
+        attemptId: a._id.toString(),
         questions,
-        answers: a.status === "submitted" ? a.answers : null,
+        answers: a.answers,
         original: a.late ? a.original : null,
       };
     });
@@ -623,6 +711,175 @@ export async function start({ database } = {}) {
       authorize(req, exam);
       const { action, reg } = req.body;
       check(reg === undefined || (typeof reg === "string" && reg.length <= 48));
+      if (action === "reopen" || action === "clear") {
+        const clearing = action === "clear";
+        const { ids, confirmation } = req.body;
+        if (clearing)
+          check(
+            Array.isArray(ids) &&
+              ids.length > 0 &&
+              confirmation === "CLEAR " + ids.length &&
+              ids.every(
+                (x) => typeof x === "string" && /^[a-f0-9]{24}$/.test(x),
+              ),
+            "Confirm the exact number of attempts.",
+            400,
+          );
+        await mongo.withSession((session) =>
+          session.withTransaction(async () => {
+            const result = await exams.updateOne(
+              {
+                ...adminFilter(req),
+                phase: clearing ? { $in: ["waiting", "ended"] } : "ended",
+              },
+              {
+                $push: audit(action),
+                ...(clearing
+                  ? { $set: { view: null } }
+                  : {
+                      $set: {
+                        phase: "open",
+                        reopened: Date.now(),
+                        camera: false,
+                        view: null,
+                      },
+                      $unset: { end: "" },
+                    }),
+              },
+              { session },
+            );
+            check(
+              result.matchedCount,
+              clearing
+                ? "Close the exam before clearing attempts."
+                : "Only a closed exam can reopen.",
+              409,
+            );
+            if (clearing) {
+              const count = await attempts.countDocuments(
+                { exam: id },
+                { session },
+              );
+              check(
+                count === ids.length,
+                "Attempt list changed. Refresh and retry.",
+                409,
+              );
+              const removed = await attempts.deleteMany(
+                { exam: id, _id: { $in: ids.map((x) => new ObjectId(x)) } },
+                { session },
+              );
+              check(
+                removed.deletedCount === count,
+                "Attempt list changed. Refresh and retry.",
+                409,
+              );
+            } else {
+              await attempts.updateMany(
+                { exam: id, auto: true, status: "submitted" },
+                [
+                  {
+                    $set: {
+                      status: {
+                        $ifNull: [
+                          "$beforeClose",
+                          {
+                            $cond: [
+                              { $or: ["$saved", { $gt: ["$revision", 0] }] },
+                              "writing",
+                              "ready",
+                            ],
+                          },
+                        ],
+                      },
+                      lastClosure: "$submitted",
+                    },
+                  },
+                  {
+                    $unset: ["beforeClose", "auto", "submitted", "cutoffSeen"],
+                  },
+                ],
+                { session },
+              );
+            }
+          }),
+        );
+        return { ok: true };
+      }
+      if (["pause", "resume", "message"].includes(action)) {
+        const { attemptId, message } = req.body;
+        check(
+          validReg(reg) &&
+            typeof attemptId === "string" &&
+            /^[a-f0-9]{24}$/.test(attemptId),
+          "Invalid attempt.",
+          400,
+        );
+        const now = Date.now(),
+          send = action === "message";
+        if (send)
+          check(
+            typeof message === "string" &&
+              message.trim() &&
+              message.length <= 500,
+            "Enter a message up to 500 characters.",
+            400,
+          );
+        await mongo.withSession((session) =>
+          session.withTransaction(async () => {
+            const logged = await exams.updateOne(
+              { ...adminFilter(req), phase: { $ne: "ended" } },
+              { $push: audit(action, reg) },
+              { session },
+            );
+            check(logged.matchedCount, "Exam closed.", 409);
+            const result = await attempts.updateOne(
+              {
+                _id: new ObjectId(attemptId),
+                exam: id,
+                reg,
+                status: { $ne: "submitted" },
+                ...(send
+                  ? {}
+                  : { adminPaused: action === "pause" ? { $ne: true } : true }),
+              },
+              send
+                ? {
+                    $push: {
+                      messages: {
+                        $each: [{ time: now, text: message.trim() }],
+                        $slice: -10,
+                      },
+                    },
+                  }
+                : {
+                    $set: { adminPaused: action === "pause" },
+                    $push: {
+                      incidents: {
+                        $each: [
+                          {
+                            time: now,
+                            reason:
+                              action === "pause"
+                                ? "Paused by admin"
+                                : "Resumed by admin",
+                          },
+                        ],
+                        $slice: -500,
+                      },
+                    },
+                  },
+              { session },
+            );
+            check(
+              result.matchedCount,
+              "Attempt changed. Refresh and retry.",
+              409,
+            );
+          }),
+        );
+        return { ok: true };
+      }
       if (action === "reset") {
         const { attemptId, confirmed } = req.body;
         check(
@@ -636,11 +893,11 @@ export async function start({ database } = {}) {
         await mongo.withSession((session) =>
           session.withTransaction(async () => {
             const active = await exams.findOneAndUpdate(
-              { ...adminFilter(req), phase: { $ne: "ended" } },
+              adminFilter(req),
               { $push: audit("reset", reg) },
               { session, projection: { view: 1 } },
             );
-            check(active, "Reset is unavailable after the exam ends.");
+            check(active, "Session expired.");
             if (active.view?.reg === reg)
               await exams.updateOne(
                 { _id: id },
@@ -682,7 +939,14 @@ export async function start({ database } = {}) {
         predicate.camera = exam.camera;
         Object.assign(fields, { camera: !exam.camera, view: null });
       } else if (action === "watch") {
-        check(!exam.view?.grid || exam.view.until<=Date.now() || !activeAdmin(exam,exam.view.owner) || ownsView(req,exam),"Another admin is monitoring candidates.",409)
+        check(
+          !exam.view?.grid ||
+            exam.view.until <= Date.now() ||
+            !activeAdmin(exam, exam.view.owner) ||
+            ownsView(req, exam),
+          "Another admin is monitoring candidates.",
+          409,
+        );
         fields.view = null;
         if (!reg) predicate["view.owner"] = adminHash(req.cookies.admin);
         if (reg) {
@@ -770,17 +1034,25 @@ export async function start({ database } = {}) {
           activeAdmin(exam, v.owner),
       );
       const isAdmin = role === "admin";
-      if(isAdmin){
-        authorize(req,exam)
-        check(ownsView(req,exam))
-        if(v.grid){
-          check(typeof req.body.reg==="string")
-          const a=await attempts.findOne({exam:id,reg:req.body.reg,status:"writing"},{projection:{generation:1}})
-          check(a&&feedKey(v,a)===key)
+      if (isAdmin) {
+        authorize(req, exam);
+        check(ownsView(req, exam));
+        if (v.grid) {
+          check(typeof req.body.reg === "string");
+          const a = await attempts.findOne(
+            { exam: id, reg: req.body.reg, status: "writing" },
+            { projection: { generation: 1 } },
+          );
+          check(a && feedKey(v, a) === key);
         }
-      }else{
-        const a=await student(req.cookies.sid,true)
-        check(a.status==="writing"&&(v.grid?feedKey(v,a)===key:(a.reg===v.reg&&a.generation===v.generation)))
+      } else {
+        const a = await student(req.cookies.sid, true);
+        check(
+          a.status === "writing" &&
+            (v.grid
+              ? feedKey(v, a) === key
+              : a.reg === v.reg && a.generation === v.generation),
+        );
       }
       if (description || failed) {
         const field = isAdmin ? "answer" : "offer";
@@ -790,13 +1062,32 @@ export async function start({ database } = {}) {
               typeof description.sdp === "string" &&
               description.sdp.length < 40000),
         );
-        if(v.grid){
-          const update=failed?{failed:true}:isAdmin?{answer:description}:{offer:description,version:token(),failed:false,answer:null}
-          if(description)update[field]={type:field,sdp:description.sdp}
-          if(isAdmin)check(typeof req.body.version==="string")
-          const saved=await feeds.updateOne({_id:key,...(isAdmin?{version:req.body.version}:{})},{$set:{...update,expiresAt:new Date(Date.now()+8*3600000)}},{upsert:!isAdmin})
-          check(saved.matchedCount||saved.upsertedCount)
-          return {ok:true}
+        if (v.grid) {
+          const update = failed
+            ? { failed: true }
+            : isAdmin
+              ? { answer: description }
+              : {
+                  offer: description,
+                  version: token(),
+                  failed: false,
+                  answer: null,
+                };
+          if (description)
+            update[field] = { type: field, sdp: description.sdp };
+          if (isAdmin) check(typeof req.body.version === "string");
+          const saved = await feeds.updateOne(
+            { _id: key, ...(isAdmin ? { version: req.body.version } : {}) },
+            {
+              $set: {
+                ...update,
+                expiresAt: new Date(Date.now() + 8 * 3600000),
+              },
+            },
+            { upsert: !isAdmin },
+          );
+          check(saved.matchedCount || saved.upsertedCount);
+          return { ok: true };
         }
         const r = await exams.updateOne(
           {
@@ -850,6 +1141,7 @@ export async function start({ database } = {}) {
           status: a.status,
           revision: a.revision,
           locked: a.locked,
+          adminPaused: a.adminPaused ?? { $ne: true },
         };
         const { events = [], action, flags } = req.body;
         if (req.body.draftId !== undefined)
@@ -858,6 +1150,14 @@ export async function start({ database } = {}) {
             "Session unavailable. Sign in again.",
             401,
           );
+        if (a.adminPaused && !exam.end) {
+          await attempts.updateOne(guard, { $set: { seen: Date.now() } });
+          return {
+            ...publicState(exam, req.body.compact),
+            view: await candidateView(exam, a),
+            student: safe(a),
+          };
+        }
         check(Array.isArray(events) && events.length <= 20000);
         const fields = { seen: Date.now() };
         if (flags)
@@ -870,6 +1170,7 @@ export async function start({ database } = {}) {
         if (action === "begin") {
           check(exam.phase === "open" && !a.locked && a.status !== "submitted");
           fields.status = "writing";
+          if (!a.began) fields.began = Date.now();
         }
         let changed = false;
         for (const e of events) {
@@ -938,6 +1239,11 @@ export async function start({ database } = {}) {
             413,
           );
           fields.saved = Date.now();
+          fields.words = a.answers
+            .join(" ")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean).length;
           if (exam.end) fields.late = true;
         }
         if (action === "submit" && !exam.end && a.status !== "submitted") {

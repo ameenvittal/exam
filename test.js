@@ -224,9 +224,61 @@ try {
   await panel.getByRole("button", { name: "View", exact: true }).click();
   await panel.getByText("BROWSER · Live").waitFor();
   await panel.getByText("Stop viewing").click();
+  const peer = await browser.newPage();
+  await peer
+    .context()
+    .addCookies([
+      { name: "sid", value: students[44].split("=")[1], url: origin },
+    ]);
+  await peer.goto(origin);
+  await peer.getByText("Start exam").click();
+  await peer.waitForSelector("textarea");
+  await panel.getByRole("button", { name: "Monitoring" }).click();
+  await panel.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll(".tile video")).filter(
+        (v) => v.videoWidth > 0 && v.currentTime > 0,
+      ).length === 2,
+    null,
+    { timeout: 35000 },
+  );
+  await call("monitor", { room: crypto.randomUUID() }, first, 403);
+  const otherAdmin = (await call("admin-login", { password })).cookie;
+  await call("monitor", { room: crypto.randomUUID() }, otherAdmin, 409);
+  await panel.getByText("Attempts", { exact: true }).click();
   await panel.getByText("Camera on").click();
+  await peer.close();
+  console.log(
+    "PASS two simultaneous live videos, admin exclusivity and candidate access rejection",
+  );
   console.log("PASS admin and live video with simulated camera");
   await Promise.all(students.map((c) => call("save", { action: "begin" }, c)));
+  await control("camera");
+  const room = crypto.randomUUID();
+  await call("monitor", { room }, admin);
+  const keys = await Promise.all(
+    students.map(async (c, i) => {
+      const { view } = await call("me?brief=1", null, c);
+      await call(
+        "signal",
+        {
+          role: "student",
+          key: view.key,
+          description: { type: "offer", sdp: "mock" + i },
+        },
+        c,
+      );
+      return view.key;
+    }),
+  );
+  assert.equal(new Set(keys).size, 45);
+  const { views } = await call("monitor", { room }, admin);
+  assert.equal(views.filter((v) => keys.includes(v.key)).length, 45);
+  await call("signal", { role: "student", key: keys[1] }, first, 403);
+  await call("monitor", { room, stop: true }, admin);
+  await call("signal", { role: "student", key: keys[0] }, first, 403);
+  await control("camera");
+  console.log("PASS 45 unique grid offers, cross-candidate isolation and stop");
   let now = Date.now();
   await Promise.all(
     students.map((c) =>
@@ -392,6 +444,22 @@ try {
   await page.waitForSelector("textarea");
   assert.equal(await page.inputValue("textarea"), "A saved draft");
   await page.waitForTimeout(1600);
+  await panel.getByText("Attempts", { exact: true }).click();
+  const mobileRow = panel.locator(".attempt").filter({ hasText: "BROWSER" });
+  await mobileRow.getByText("Signed in", { exact: true }).waitFor();
+  await mobileRow.getByText("Message", { exact: true }).click();
+  await panel.getByLabel("Private message text").fill("Private reminder");
+  await panel.getByText("Send message").click();
+  await mobileRow.getByText("Pause", { exact: true }).click();
+  await page.getByText("Paused by administrator").waitFor();
+  await page.getByText(/Private reminder/).waitFor();
+  assert.equal(
+    (await call("me", null, students[2])).student.messages.length,
+    0,
+  );
+  await mobileRow.getByText("Resume", { exact: true }).click();
+  await page.getByText("Resume exam").click();
+  await page.waitForSelector("textarea");
   await page.context().setOffline(true);
   await page.fill("textarea", "Offline before");
   const before = Date.now();
@@ -427,7 +495,7 @@ try {
   await page.context().setOffline(false);
   await page.getByText("Exam submitted").waitFor({ timeout: 16000 });
   const result = await call("review?reg=BROWSER", null, admin);
-  await call("control", reset, admin, 403);
+  await call("control", reset, admin, 409);
   assert.equal(result.answers[0], "Offline before");
   assert.equal(result.original[0], "A saved draft");
   const batch = {
@@ -446,6 +514,57 @@ try {
       (a) => a.status === "submitted",
     ),
   );
+  const closedRows = (await call("dashboard", null, admin)).rows;
+  const ids = closedRows.map((a) => a.attemptId);
+  const clear = { action: "clear", ids, confirmation: "CLEAR " + ids.length };
+  await call("control", { ...clear, confirmation: "" }, admin, 400);
+  await call("control", clear, students[2], 403);
+  await control("reopen");
+  await call("control", clear, admin, 409);
+  assert.equal(
+    (await call("me", null, students[5])).student.status,
+    "submitted",
+  );
+  const reopened = (await call("me", null, students[2])).student;
+  assert.equal(reopened.status, "writing");
+  assert.equal(reopened.answers[0], "before");
+  const pause = {
+    action: "pause",
+    reg: "3",
+    attemptId: closedRows.find((a) => a.reg === "3").attemptId,
+  };
+  await call("control", pause, admin);
+  const paused = await call(
+    "save",
+    { events: [{ n: 4, t: Date.now(), q: 0, text: "blocked" }] },
+    students[2],
+  );
+  assert.equal(paused.student.answers[0], "before");
+  await call("control", { ...pause, action: "resume" }, admin);
+  await control("end");
+  await call(
+    "control",
+    { ...reset, attemptId: closedRows.find((a) => a.reg === "1").attemptId },
+    admin,
+  );
+  await call("control", clear, admin, 409);
+  const remaining = ids.filter(
+    (x) => x !== closedRows.find((a) => a.reg === "1").attemptId,
+  );
+  await call(
+    "control",
+    { ...clear, ids: remaining, confirmation: "CLEAR " + remaining.length },
+    admin,
+  );
+  assert.equal((await call("dashboard", null, admin)).rows.length, 0);
+  await control("reopen");
+  assert.equal(
+    (await call("me", null, await login(3))).student.status,
+    "ready",
+  );
+  console.log(
+    "PASS timings, private message, pause, reopen, closed reset, guarded bulk clear and re-entry",
+  );
   console.log(
     "PASS sign-in, start, persistence, lock, transfer, closure, offline cutoff and retry",
   );
@@ -463,7 +582,13 @@ try {
     );
     try {
       const tmp = c.db(database);
-      for (const name of ["attempts", "exams", "login_limits", "rosters"])
+      for (const name of [
+        "attempts",
+        "exams",
+        "login_limits",
+        "rosters",
+        "cameraSignals",
+      ])
         await tmp.collection(name).drop();
       console.log("Removed temporary test collections");
     } finally {

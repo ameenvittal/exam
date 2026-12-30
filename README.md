@@ -5,12 +5,12 @@
 1. Select this folder as the project root. Choose Next.js and Node.js 24. Disable the old Vite output directory override (dist), custom build commands and any dashboard rewrites. Let Vercel use the Next.js defaults. Deploy the entire project including app/api, server.js, gateway.js, relay.js and paper.json. Do not upload static files alone.
 2. Add the environment variables below in Vercel Project Settings. Set separate values for Preview and Production, with a different database for Preview. Never add a NEXT_PUBLIC_ prefix or commit .env, .local or MongoDB credentials. Redeploy after changing variables.
 3. Set up a dedicated MongoDB database user with read/write and index creation access to that database. The cluster must support transactions. Allow your deployment's database traffic through MongoDB network controls. Prefer restricted fixed egress or a private connection. Use a nearby database region when possible. The Vercel function runs in Mumbai (bom1).
-4. Test on a preview domain with its own database. Check student login, admin login, Start, saving, transfer, camera viewing from a different network, offline recovery, and End. End permanently closes the exam ID. Use a fresh ID for the real exam.
+4. Test on a preview domain with its own database. Check student login, admin login, Start, saving, transfer, camera viewing from a different network, offline recovery, and End. End closes the exam and automatically submits unfinished attempts. Reopen restores those attempts with saved work, leaving voluntary submissions final. Use a fresh ID for the real exam.
 
 | Variable | Value |
 |---|---|
 | MONGODB_URI | MongoDB connection string with a database name. MONGO_URI is an alternative. Set only one. |
-| ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. Two simultaneous sessions are supported. A third login revokes the oldest session. Logout affects only that browser. Both admins share one live camera slot. Sessions expire after eight hours. |
+| ADMIN_PASSWORD | Unique high-entropy password, 16 or more characters. The admin uses only this password at /admin. Two simultaneous sessions are supported. A third login revokes the oldest session. Logout affects only that browser. One admin at a time can monitor the entire grid. Sessions expire after eight hours. |
 | EXAM_CODE | Student code. At least five characters, preferably a long random value. Set it before Start. The code is pinned at Start. |
 | ORIGIN | Exact HTTPS site origin, without a trailing slash. Set this explicitly for custom domains and preview URLs. If omitted, the request host is used. Use one canonical origin. |
 | TURN_KEY_ID and TURN_KEY_API_TOKEN | The ID and secret of one active Cloudflare Realtime TURN key. Only the authorized participants get short-lived credentials. If unavailable, the camera tries a direct connection. |
@@ -34,7 +34,11 @@ Student login takes a registration code and shared exam code. The name comes fro
 
 The elimination round copies the practice-01 roster once if it has no roster yet. Attempts stay separate. Check the list in /admin before starting. Under Candidate list, search, add, edit or remove candidates. A joined candidate’s name can be corrected without losing work. Changing their code or removing them requires resetting their attempt first.
 
-Reset attempt asks for confirmation and permanently clears that attempt, including submitted work, warnings and device approvals. The registration remains available for fresh sign-in. The admin action log remains. Ending the exam disables roster edits and resets.
+Reset attempt asks for confirmation and permanently clears that attempt, including submitted work, warnings and device approvals. The registration remains available for fresh sign-in. The admin action log remains. Individual resets also work after closure. Clear all attempts is available while waiting or closed. Type CLEAR followed by a space and the displayed count. This permanently deletes the attempts for the current paper and preserves the roster. A changed list requires a new confirmation.
+
+The Attempts tab shows first sign-in, elapsed minutes (including pauses, offline time and any interval before reopening), first start, last contact, last save, submission, word count, revisions, device changes and flags. Older records use approximate creation time for sign-in. Missing data is shown as a dash. Review includes the saved response, incidents and recent messages.
+
+Pause prevents saves and submission for that candidate while the exam is open. Unsynced edits stay on the device until resumption or closure. Private messages and pauses reach connected browsers on their next poll. Offline browsers cannot receive commands until they reconnect. The last ten messages remain with the attempt. Resume does not override a violation lock.
 
 For a new paper without a roster, run `pdftotext -layout "/path/to/candidate-list.pdf" .local/roster.txt` after creating the private .local directory. The PDF must use the Program Code and Name layout and UA followed by three digits. Check the extracted list and run `npm run roster` from a trusted machine with the intended MongoDB URI. The roster is inserted once per ID. A conflicting list is rejected. Never put this file in Git, the public directory or the Vercel build. Local practice mode can import the private text file into its own database.
 
@@ -49,6 +53,8 @@ Run npm run build first. Tests use Google Chrome with simulated video and two in
 ## Operations
 
 The browser saves each edit locally and sends pending changes every five seconds during active use. Idle requests retrieve compact status. MongoDB checks the session, lock, revision and submission state on each write. Finalization runs in a transaction. Late offline work relies on device timestamps, which cannot prove when an answer was written. Compare flagged submissions with the originals.
+
+During an open exam, select Monitoring and enable cameras. Writing candidates receive a browser permission request if needed. Leaving Monitoring stops the grid. A disconnected grid expires after 20 seconds plus student polling time. Reconnect all starts a fresh session. Video is muted and targets 256 × 144 at 5 fps with a 100 kbps sender limit where supported. Browser performance, network capacity and relay availability affect how many feeds play smoothly. Use a desktop for the grid and rehearse with the actual networks. The cameraSignals collection holds connection metadata with an eight-hour TTL.
 
 The dashboard refreshes approximately every two seconds. Student controls can take a polling interval plus network time to appear. Camera supervision uses short-lived signaling in MongoDB and WebRTC video. No video or audio is recorded by the service. Monitor server errors, connection count and latency, set a retention period and test backups before collecting real student data.
 
