@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-
   Video,
   VideoOff,
   WifiOff,
@@ -275,47 +274,100 @@ function Login({ info }: { info: any }) {
 
 // WebRTC carries video. Short-lived MongoDB offers allow either peer
 // to reconnect through any Vercel function instance.
-function useCamera(view:any,flag:()=>void){
- const [live,setLive]=useState(false),video=useRef<HTMLVideoElement>(null)
- const connection=useRef<RTCPeerConnection|null>(null)
- const key=view?.key, description=view?.description?.sdp, failed=view?.failed
- const last=useRef(Date.now())
- useEffect(()=>{last.current=Date.now()},[view])
- useEffect(()=>{
- setLive(false)
- if(!key||failed||(admin&&!description))return
- let closed=false,media:MediaStream|undefined,p:RTCPeerConnection|undefined
- const signal=(body:any)=>api('signal',{key,role:admin?'admin':'student',...body})
- function close(){closed=true;media?.getTracks().forEach(t=>t.stop());p?.close();connection.current=null;setLive(false);if(video.current)video.current.srcObject=null}
- function failure(){if(closed)return;close();flag();signal({failed:true}).catch(()=>{})}
- const timer=setInterval(()=>{if(Date.now()-last.current>17000)close()},1000)
- async function begin(){
- const {ice}=await signal({})
- if(closed)return
- p=new RTCPeerConnection({iceServers:ice});connection.current=p
- p.onconnectionstatechange=()=>{if(p?.connectionState==='failed')failure()}
- if(admin){
- p.ontrack=e=>{if(video.current)video.current.srcObject=e.streams[0];setLive(true)}
- await p.setRemoteDescription({type:'offer',sdp:description})
- await p.setLocalDescription(await p.createAnswer())
- }else{
- media=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:480},frameRate:{ideal:12}},audio:false})
- if(closed){media.getTracks().forEach(t=>t.stop());return}
- setLive(true)
- for(const track of media.getTracks()){p.addTrack(track,media);track.onended=failure}
- await p.setLocalDescription(await p.createOffer())
- }
- if(p.iceGatheringState!=='complete')await new Promise<void>(resolve=>{
- const wait=setTimeout(resolve,3500)
- p!.onicegatheringstatechange=()=>{if(p?.iceGatheringState==='complete'){clearTimeout(wait);resolve()}}
- })
- if(!closed)await signal({description:p.localDescription})
- }
- begin().catch(failure)
- return ()=>{clearInterval(timer);close()}
- },[key,failed,admin?description:null])
- useEffect(()=>{const p=connection.current;if(!admin&&description&&p&&p.signalingState==='have-local-offer')p.setRemoteDescription({type:'answer',sdp:description}).catch(()=>{p.close();setLive(false)})},[key,description])
- return {live,video}
+function useCamera(view: any, flag: () => void) {
+  const [live, setLive] = useState(false),
+    video = useRef<HTMLVideoElement>(null);
+  const connection = useRef<RTCPeerConnection | null>(null);
+  const key = view?.key,
+    description = view?.description?.sdp,
+    failed = view?.failed;
+  const last = useRef(Date.now());
+  useEffect(() => {
+    last.current = Date.now();
+  }, [view]);
+  useEffect(() => {
+    setLive(false);
+    if (!key || failed || (admin && !description)) return;
+    let closed = false,
+      media: MediaStream | undefined,
+      p: RTCPeerConnection | undefined;
+    const signal = (body: any) =>
+      api("signal", { key, role: admin ? "admin" : "student", ...body });
+    function close() {
+      closed = true;
+      media?.getTracks().forEach((t) => t.stop());
+      p?.close();
+      connection.current = null;
+      setLive(false);
+      if (video.current) video.current.srcObject = null;
+    }
+    function failure() {
+      if (closed) return;
+      close();
+      flag();
+      signal({ failed: true }).catch(() => {});
+    }
+    const timer = setInterval(() => {
+      if (Date.now() - last.current > 17000) close();
+    }, 1000);
+    async function begin() {
+      const { ice } = await signal({});
+      if (closed) return;
+      p = new RTCPeerConnection({ iceServers: ice });
+      connection.current = p;
+      p.onconnectionstatechange = () => {
+        if (p?.connectionState === "failed") failure();
+      };
+      if (admin) {
+        p.ontrack = (e) => {
+          if (video.current) video.current.srcObject = e.streams[0];
+          setLive(true);
+        };
+        await p.setRemoteDescription({ type: "offer", sdp: description });
+        await p.setLocalDescription(await p.createAnswer());
+      } else {
+        media = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 480 }, frameRate: { ideal: 12 } },
+          audio: false,
+        });
+        if (closed) {
+          media.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        setLive(true);
+        for (const track of media.getTracks()) {
+          p.addTrack(track, media);
+          track.onended = failure;
+        }
+        await p.setLocalDescription(await p.createOffer());
+      }
+      if (p.iceGatheringState !== "complete")
+        await new Promise<void>((resolve) => {
+          const wait = setTimeout(resolve, 3500);
+          p!.onicegatheringstatechange = () => {
+            if (p?.iceGatheringState === "complete") {
+              clearTimeout(wait);
+              resolve();
+            }
+          };
+        });
+      if (!closed) await signal({ description: p.localDescription });
+    }
+    begin().catch(failure);
+    return () => {
+      clearInterval(timer);
+      close();
+    };
+  }, [key, failed, admin ? description : null]);
+  useEffect(() => {
+    const p = connection.current;
+    if (!admin && description && p && p.signalingState === "have-local-offer")
+      p.setRemoteDescription({ type: "answer", sdp: description }).catch(() => {
+        p.close();
+        setLive(false);
+      });
+  }, [key, description]);
+  return { live, video };
 }
 function Header({ children }: { children?: React.ReactNode }) {
   return (
@@ -421,19 +473,23 @@ function Student({ init }: { init: any }) {
         }
         if (
           action === "begin" ||
-
           d.phase !== s.data.phase ||
           d.student.locked !== s.data.student.locked
         )
           d = await api("me");
         else d.questions = s.data.questions;
-      } else if(pull){
- d=await api("me?brief=1")
- if(d.student?.status==='writing'&&!d.student.locked&&!s.data.questions)d=await api('me')
- else d.questions=s.data.questions
- }
+      } else if (pull) {
+        d = await api("me?brief=1");
+        if (
+          d.student?.status === "writing" &&
+          !d.student.locked &&
+          !s.data.questions
+        )
+          d = await api("me");
+        else d.questions = s.data.questions;
+      }
       if (d) {
- d={...s.data,...d};
+        d = { ...s.data, ...d };
         if (!d.student || d.student.generation !== a.generation) {
           location.reload();
           return;
@@ -500,7 +556,7 @@ function Student({ init }: { init: any }) {
       }
       s.ready = true;
       prepare(true);
-      
+
       sync("", true);
     }
     boot();
@@ -509,7 +565,6 @@ function Student({ init }: { init: any }) {
     }
     function lost() {
       note("Offline · Waiting to sync");
-      
     }
     function leave(reason: string) {
       const d = s.data;
@@ -550,10 +605,15 @@ function Student({ init }: { init: any }) {
     window.addEventListener("beforeunload", before);
     document.addEventListener("visibilitychange", visible);
     document.addEventListener("fullscreenchange", full);
-    const tick=setInterval(()=>{
- if(!s.sending && navigator.onLine && (s.events.length || s.dirty || s.data.student.status!=='submitted'))sync('',true)
- },5000)
- return ()=>{
+    const tick = setInterval(() => {
+      if (
+        !s.sending &&
+        navigator.onLine &&
+        (s.events.length || s.dirty || s.data.student.status !== "submitted")
+      )
+        sync("", true);
+    }, 5000);
+    return () => {
       clearInterval(tick);
       window.removeEventListener("online", refresh);
       window.removeEventListener("offline", lost);
@@ -742,10 +802,15 @@ function Dashboard({ init }: { init: any }) {
     [detail, show] = useState<any>(),
     [error, fail] = useState(""),
     [watching, watch] = useState("");
-  const { video, live } = useCamera(d.camera && watching===d.view?.reg ? d.view:null, () => {});
+  const { video, live } = useCamera(
+    d.camera && watching === d.view?.reg ? d.view : null,
+    () => {},
+  );
   async function reload() {
     try {
-      const fresh=await api("dashboard");setD(fresh);if(!fresh.camera)watch("");
+      const fresh = await api("dashboard");
+      setD(fresh);
+      if (!fresh.camera) watch("");
       fail("");
     } catch (e: any) {
       if (e.message === "Access denied") location.reload();
@@ -753,7 +818,6 @@ function Dashboard({ init }: { init: any }) {
     }
   }
   useEffect(() => {
-    
     const t = setInterval(reload, 2000);
     return () => clearInterval(t);
   }, []);
@@ -839,13 +903,17 @@ function Dashboard({ init }: { init: any }) {
           <section className="card">
             <div className="bar">
               <b>
-                {watching} · {live ? "Live" : d.view?.failed?"Camera unavailable":"Waiting for video or permission"}
+                {watching} ·{" "}
+                {live
+                  ? "Live"
+                  : d.view?.failed
+                    ? "Camera unavailable"
+                    : "Waiting for video or permission"}
               </b>
               <button
                 onClick={() => {
                   control("watch");
                   watch("");
-
                 }}
               >
                 Stop viewing
@@ -904,7 +972,7 @@ function Dashboard({ init }: { init: any }) {
                         className="light"
                         onClick={() => {
                           watch(a.reg);
-                          control("watch",a.reg);
+                          control("watch", a.reg);
                           window.scrollTo(0, 0);
                         }}
                       >
