@@ -193,7 +193,101 @@ function cameraReason(code: any) {
   };
   return labels[code] || "Camera unavailable";
 }
-function useCamera(view: any, flag: (reason: string) => void, admin = false) {
+// The candidate owns the camera track. A supervisor only owns a peer connection.
+function useCapture(
+  required: boolean,
+  writing: boolean,
+  changed: (reason: string) => void,
+) {
+  const [stream, setStream] = useState<MediaStream>(),
+    [problem, setProblem] = useState(""),
+    [pending, setPending] = useState(false);
+  const owner = useRef<{
+    media?: MediaStream;
+    pending?: boolean;
+    attempted?: boolean;
+  }>({});
+  const callback = useRef(changed);
+  callback.current = changed;
+  async function open() {
+    const current = owner.current;
+    if (!required || current.pending) return;
+    current.pending = true;
+    current.attempted = true;
+    setPending(true);
+    setProblem("");
+    const stop = () => current.media?.getTracks().forEach((t) => t.stop());
+    stop();
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("unsupported");
+      const media = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 480 }, frameRate: { ideal: 10 } },
+        audio: false,
+      });
+      current.media = media;
+      if (owner.current !== current) {
+        stop();
+        return;
+      }
+      const track = media.getVideoTracks()[0];
+      const check = () => {
+        if (owner.current !== current || current.media !== media) return;
+        const ok =
+          track?.readyState === "live" && track.enabled && !track.muted;
+        const reason = ok ? "" : "stopped";
+        setStream(ok ? media : undefined);
+        setProblem(reason);
+        callback.current(reason);
+      };
+      track.onended = check;
+      track.onmute = check;
+      track.onunmute = check;
+      media.addEventListener("inactive", check);
+      check();
+    } catch (e: any) {
+      if (owner.current !== current) return;
+      stop();
+      const reason =
+        e.message === "unsupported"
+          ? "unsupported"
+          : ["NotAllowedError", "SecurityError"].includes(e.name)
+            ? "permission"
+            : e.name === "NotFoundError"
+              ? "missing"
+              : "busy";
+      setStream(undefined);
+      setProblem(reason);
+      callback.current(reason);
+    } finally {
+      if (owner.current === current) {
+        current.pending = false;
+        setPending(false);
+      }
+    }
+  }
+  useEffect(() => {
+    if (!required) {
+      setStream(undefined);
+      setProblem("");
+      setPending(false);
+    }
+    return () => {
+      const previous = owner.current;
+      owner.current = {};
+      previous.media?.getTracks().forEach((t) => t.stop());
+    };
+  }, [required]);
+  useEffect(() => {
+    if (required && writing && !owner.current.attempted) void open();
+  }, [required, writing]);
+  return { stream: required ? stream : undefined, problem, pending, open };
+}
+function useCamera(
+  view: any,
+  flag: (reason: string) => void,
+  admin = false,
+  media?: MediaStream,
+) {
   const [issue, report] = useState("");
   const [direct, setDirect] = useState(false);
   const [live, setLive] = useState(false),
@@ -210,10 +304,9 @@ function useCamera(view: any, flag: (reason: string) => void, admin = false) {
     setLive(false);
     report("");
     setDirect(false);
-    if (!key || failed || (admin && !description)) return;
+    if (!key || failed || (!admin && !media) || (admin && !description)) return;
     let noRelay = false,
       closed = false,
-      media: MediaStream | undefined,
       p: RTCPeerConnection | undefined;
     const signal = (body: any) =>
       api("signal", {
@@ -225,7 +318,7 @@ function useCamera(view: any, flag: (reason: string) => void, admin = false) {
       });
     function close() {
       closed = true;
-      media?.getTracks().forEach((t) => t.stop());
+
       p?.close();
       connection.current = null;
       setLive(false);
@@ -266,22 +359,7 @@ function useCamera(view: any, flag: (reason: string) => void, admin = false) {
         await p.setRemoteDescription({ type: "offer", sdp: description });
         await p.setLocalDescription(await p.createAnswer());
       } else {
-        if (!navigator.mediaDevices?.getUserMedia)
-          return failure("unsupported");
-        media = await navigator.mediaDevices.getUserMedia({
-          video: view.grid
-            ? {
-                width: { ideal: 256 },
-                height: { ideal: 144 },
-                frameRate: { ideal: 5 },
-              }
-            : { width: { ideal: 480 }, frameRate: { ideal: 12 } },
-          audio: false,
-        });
-        if (closed) {
-          media.getTracks().forEach((t) => t.stop());
-          return;
-        }
+        if (!media) return;
         setLive(true);
         for (const track of media.getTracks()) {
           const sender = p.addTrack(track, media);
@@ -293,7 +371,6 @@ function useCamera(view: any, flag: (reason: string) => void, admin = false) {
               await sender.setParameters(params).catch(() => {});
             }
           }
-          track.onended = () => failure("stopped");
         }
         await p.setLocalDescription(await p.createOffer());
       }
@@ -323,7 +400,7 @@ function useCamera(view: any, flag: (reason: string) => void, admin = false) {
       clearInterval(timer);
       close();
     };
-  }, [key, failed, admin ? description : null]);
+  }, [key, failed, media, admin ? description : null]);
   useEffect(() => {
     const p = connection.current;
     if (!admin && description && p && p.signalingState === "have-local-offer")
@@ -343,6 +420,8 @@ function Header({ children }: { children?: React.ReactNode }) {
   );
 }
 function Student({ init }: { init: any }) {
+  const [covered, cover] = useState(false),
+    [blocked, block] = useState(false);
   const [mustResume, resume] = useState(init.student.status === "writing"),
     [data, update] = useState(init),
     [answers, write] = useState<string[]>(init.student.answers),
@@ -370,15 +449,30 @@ function Student({ init }: { init: any }) {
   s.data = data;
   const writing = data.phase === "open" && a.status === "writing";
   const locked = a.locked || s.localLock;
+  const required =
+    data.phase === "open" && data.camera && a.status !== "submitted";
+  function reportCamera(reason: string) {
+    if (!reason && !s.flags.camera && s.flags.cameraActive === true) return;
+    s.flags.camera = !!reason;
+    s.flags.cameraReason = reason;
+    s.dirty = true;
+    void sync();
+  }
+  const capture = useCapture(required, writing, (reason) => {
+    s.flags.cameraActive = !reason;
+    s.dirty = true;
+    if (!reason && !s.flags.camera) {
+      void sync();
+      return;
+    }
+    reportCamera(reason);
+  });
+  const cameraBlocked = required && !capture.stream;
   const { live, issue } = useCamera(
     writing && data.camera ? data.view : null,
-    (reason) => {
-      if (!reason && !s.flags.camera) return;
-      s.flags.camera = !!reason;
-      s.flags.cameraReason = reason;
-      s.dirty = true;
-      sync();
-    },
+    reportCamera,
+    false,
+    capture.stream,
   );
   function store() {
     const draft = { events: s.events.slice(), paused: s.paused };
@@ -428,8 +522,9 @@ function Student({ init }: { init: any }) {
           events: batch,
           action: more ? "" : action,
           flags: s.flags,
+          cameraActive: s.flags.cameraActive === true,
         });
-        s.dirty = false;
+        s.dirty = !!s.again;
         s.events = s.events.filter((e: any) => e.n > d.student.revision);
         s.seq = Math.max(s.seq, d.student.revision);
         if (d.student.locked) s.localLock = false;
@@ -640,6 +735,58 @@ function Student({ init }: { init: any }) {
     await sync(writing ? "" : "begin", true);
   }
   const [dismissed, dismiss] = useState(0);
+  const editing =
+    writing &&
+    !cameraBlocked &&
+    ready &&
+    !mustResume &&
+    !paused &&
+    !locked &&
+    !a.adminPaused;
+  function restrict(e: React.SyntheticEvent) {
+    e.preventDefault();
+    block(true);
+    if (!s.importNotice || Date.now() - s.importNotice > 5000) {
+      s.importNotice = Date.now();
+      add({ kind: "blockedImport" });
+      void sync();
+    }
+  }
+  useEffect(() => {
+    if (!editing) {
+      cover(false);
+      return;
+    }
+    let timer: number | undefined;
+    function hide() {
+      if (s.finalizing || s.resuming || timer !== undefined) return;
+      cover(true);
+      timer = window.setTimeout(() => {
+        if (
+          !document.hidden &&
+          !s.paused &&
+          !s.finalizing &&
+          s.data.phase === "open" &&
+          s.data.student.status === "writing"
+        ) {
+          add({ kind: "focusLoss" });
+          void sync();
+        }
+      }, 1500);
+    }
+    function reveal() {
+      clearTimeout(timer);
+      timer = undefined;
+      cover(false);
+    }
+    window.addEventListener("blur", hide);
+    window.addEventListener("focus", reveal);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("focus", reveal);
+    };
+  }, [editing]);
   const done = data.phase === "ended" || a.status === "submitted";
   return (
     <>
@@ -647,19 +794,19 @@ function Student({ init }: { init: any }) {
         {live ? (
           <b className="danger">● Camera live</b>
         ) : (
-          writing && data.camera && <span>Camera monitoring enabled</span>
+          capture.stream && <span>● Camera on</span>
         )}
         <span>
           {a.name} · {a.reg}
         </span>
       </Header>
       <main className="student">
-        {writing && data.camera && (data.view?.failed || issue) && (
+        {writing && capture.stream && (data.view?.failed || issue) && (
           <section className="notice" role="status">
             <b>{cameraReason(data.view?.failed || issue)}</b>
             <p>
-              Allow camera access in this browser and close other apps using the
-              camera. You can keep writing.
+              Your camera is on. Retry the video connection without leaving the
+              exam.
             </p>
             {data.view?.failed && (
               <button
@@ -676,7 +823,7 @@ function Student({ init }: { init: any }) {
                   }
                 }}
               >
-                Retry camera
+                Retry connection
               </button>
             )}
           </section>
@@ -725,6 +872,21 @@ function Student({ init }: { init: any }) {
               releases your attempt.
             </p>
           </section>
+        ) : cameraBlocked && (writing || capture.problem || capture.pending) ? (
+          <section className="card">
+            <h2>
+              {capture.problem
+                ? cameraReason(capture.problem)
+                : "Camera required"}
+            </h2>
+            <p>
+              Allow camera access in your browser’s site settings. Keep your
+              camera on to write. Your draft is preserved.
+            </p>
+            <button disabled={capture.pending} onClick={capture.open}>
+              {capture.pending ? "Waiting for permission…" : "Retry camera"}
+            </button>
+          </section>
         ) : locked || paused || mustResume ? (
           <section className="card">
             <TriangleAlert />
@@ -748,15 +910,26 @@ function Student({ init }: { init: any }) {
             <h2>{data.title}</h2>
             <h3>Before you begin</h3>
             <ol>
+              <li>
+                Write independently. Do not use Gemini or other AI assistants.
+                Pasting and dropping text are disabled. Focus changes and large
+                edits may be reviewed.
+              </li>
               {data.instructions.map((x: string) => (
                 <li key={x}>{x}</li>
               ))}
             </ol>
-            <p>Camera monitoring is {data.camera ? "enabled" : "off"}.</p>
+            <p>
+              {data.camera
+                ? "Camera access is required. Your camera stays on during the exam, even when the supervisor switches tabs. No audio or video is recorded."
+                : "Camera monitoring is off."}
+            </p>
             {data.phase === "waiting" ? (
               <div className="notice">
                 <Clock3 /> Waiting for the administrator to start
               </div>
+            ) : cameraBlocked ? (
+              <button onClick={capture.open}>Enable camera</button>
             ) : (
               <button disabled={busy} onClick={begin}>
                 Start exam <ArrowRight />
@@ -771,7 +944,20 @@ function Student({ init }: { init: any }) {
                 {status} · {warnings} warnings
               </span>
             </div>
-            <section className="card">
+            {covered && (
+              <section className="card" role="status">
+                <h2>Return to the exam</h2>
+                <p>Close any open panels to continue writing.</p>
+                <button
+                  onClick={() => {
+                    if (document.hasFocus()) cover(false);
+                  }}
+                >
+                  Show exam
+                </button>
+              </section>
+            )}
+            <section className="card" hidden={covered}>
               {answers.length > 1 && (
                 <nav>
                   {answers.map((_, i) => (
@@ -786,9 +972,30 @@ function Student({ init }: { init: any }) {
                 </nav>
               )}
               <h3>Question {q + 1}</h3>
-              <p className="prompt">{data.questions[q]}</p>
+              <p
+                className="prompt"
+                onCopy={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+              >
+                {data.questions[q]}
+              </p>
+              <p role="status">
+                {blocked
+                  ? "Paste or drop blocked. Type your answer directly."
+                  : "Write independently. AI assistants and pasted answers are not allowed."}
+              </p>
               <textarea
                 aria-label="Answer"
+                onPaste={restrict}
+                onDrop={restrict}
+                onBeforeInput={(e) => {
+                  if (
+                    /^(insertFromPaste|insertFromDrop)/.test(
+                      (e.nativeEvent as InputEvent).inputType,
+                    )
+                  )
+                    restrict(e);
+                }}
                 placeholder="Write your answer here…"
                 value={answers[q]}
                 maxLength={30000}
@@ -1023,17 +1230,22 @@ function CameraTile({ person, view, attemptInfo }: any) {
 
   const { video, live, direct, issue } = useCamera(view, () => {}, true);
   const status =
-    person.status !== "writing"
-      ? person.status
-      : !person.online
-        ? "Offline"
-        : view?.failed || issue
-          ? cameraReason(view?.failed || issue)
-          : live
-            ? "Live"
-            : direct
-              ? "Connecting · No TURN"
-              : "Connecting…";
+    person.flags.camera &&
+    ["permission", "stopped", "busy", "missing", "unsupported"].includes(
+      person.flags.cameraReason,
+    )
+      ? cameraReason(person.flags.cameraReason)
+      : person.status !== "writing"
+        ? person.status
+        : !person.online
+          ? "Offline"
+          : view?.failed || issue
+            ? cameraReason(view?.failed || issue)
+            : live
+              ? "Live"
+              : direct
+                ? "Connecting · No TURN"
+                : "Connecting…";
   return (
     <article ref={card} className={"tile attempt" + (large ? " enlarged" : "")}>
       <button
@@ -1112,8 +1324,8 @@ function Monitoring({ rows, enabled, phase, toggle, attemptInfo }: any) {
     return (
       <div>
         <p>
-          Enable cameras to request live video from all candidates who are
-          writing. Audio is off.
+          Enabling cameras requires every candidate to keep their camera on to
+          write. Audio is off.
         </p>
         <button onClick={toggle}>Enable cameras</button>
       </div>
@@ -1324,13 +1536,21 @@ function Dashboard({ init }: { init: any }) {
         </dl>
         <div className="marks">
           <b>{a.warnings} warnings</b>
+          {!!a.focusLoss && <span>Focus lost × {a.focusLoss}</span>}
+          {!!a.blockedImport && (
+            <span>Paste/drop blocked × {a.blockedImport}</span>
+          )}
+          {!!a.largeEdits && <span>Large edits × {a.largeEdits}</span>}
           {a.locked && <span>Locked</span>}
           {a.adminPaused && <span>Admin pause</span>}
           {a.late && <span>Late sync</span>}
           {a.flags.camera && <span>{cameraReason(a.flags.cameraReason)}</span>}
           {a.flags.fullscreen && <span>No fullscreen</span>}
           {a.request && <span>Device requested</span>}
-          {!a.locked &&
+          {!a.focusLoss &&
+            !a.blockedImport &&
+            !a.largeEdits &&
+            !a.locked &&
             !a.adminPaused &&
             !a.late &&
             !a.flags.camera &&

@@ -205,7 +205,28 @@ try {
     ),
   );
   await page.screenshot({ path: ".local/writing.png" });
-  console.log("PASS mobile single essay layout");
+  for (const type of ["paste", "drop"])
+    assert.equal(
+      await page
+        .locator("textarea")
+        .evaluate(
+          (el, type) =>
+            el.dispatchEvent(
+              new Event(type, { bubbles: true, cancelable: true }),
+            ),
+          type,
+        ),
+      false,
+    );
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.getByText("Return to the exam").waitFor();
+  assert.equal(await page.locator("textarea").isVisible(), false);
+  await page.waitForTimeout(1700);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.equal(await page.inputValue("textarea"), "A saved draft");
+  console.log(
+    "PASS mobile single essay layout and simulated focus cover, paste and drop guards",
+  );
 
   const panel = await browser.newPage();
   panel.setDefaultTimeout(24000);
@@ -242,22 +263,33 @@ try {
   await peer.addInitScript(() => {
     const media = navigator.mediaDevices,
       original = media.getUserMedia.bind(media);
+    window.grants = 0;
     media.getUserMedia = async (...args) => {
-      media.getUserMedia = original;
-      throw new DOMException("Test denied", "NotAllowedError");
+      if (++window.grants === 1)
+        throw new DOMException("Test denied", "NotAllowedError");
+      window.capture = await original(...args);
+      return window.capture;
     };
   });
   await peer.goto(origin);
-  await peer.getByText("Start exam").click();
-  await peer.waitForSelector("textarea");
-  await panel.getByRole("button", { name: "Monitoring" }).click();
+  await peer.getByText("Enable camera", { exact: true }).click();
   await peer.getByText("Camera permission blocked", { exact: true }).waitFor();
+  assert.equal(await peer.locator("textarea").count(), 0);
+  await call(
+    "save",
+    { action: "begin", cameraActive: false },
+    students[44],
+    409,
+  );
+  await panel.getByRole("button", { name: "Monitoring" }).click();
   await panel
     .locator(".feedLine")
     .getByText("Camera permission blocked", { exact: true })
     .waitFor();
   await peer.getByText("Retry camera").click();
-  console.log("PASS camera permission diagnosis and retry control");
+  await peer.getByText("Start exam").click();
+  await peer.waitForSelector("textarea");
+  console.log("PASS mandatory camera, denial and retry");
   await panel.waitForFunction(
     () =>
       Array.from(document.querySelectorAll(".tile video")).filter(
@@ -267,6 +299,9 @@ try {
     { timeout: 35000 },
   );
   const card = panel.locator(".tile").filter({ hasText: "BROWSER" });
+  await card.getByText(/Focus lost/).waitFor();
+  await card.getByText(/Paste\/drop blocked/).waitFor();
+  await card.getByText("0 warnings").waitFor();
   await card.getByText("Signed in", { exact: true }).waitFor();
   assert.match(
     await card.locator("dd").first().innerText(),
@@ -319,7 +354,29 @@ try {
   const otherAdmin = (await call("admin-login", { password })).cookie;
   await call("monitor", { room: crypto.randomUUID() }, otherAdmin, 409);
   await panel.getByText("Attempts", { exact: true }).click();
+  await peer.waitForTimeout(5600);
+  assert.equal(await peer.evaluate(() => window.capture.active), true);
+  await panel.getByRole("button", { name: "Monitoring" }).click();
+  await panel.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll(".tile video")).filter(
+        (v) => v.videoWidth > 0 && v.currentTime > 0,
+      ).length === 2,
+    null,
+    { timeout: 35000 },
+  );
+  assert.equal(await peer.evaluate(() => window.grants), 2);
+  await peer.evaluate(() => window.capture.getVideoTracks()[0].stop());
+  await peer.getByText("Camera stopped", { exact: true }).waitFor();
+  assert.equal(await peer.locator("textarea").count(), 0);
+  await peer.getByText("Retry camera").click();
+  await peer.waitForSelector("textarea");
+  await panel.getByText("Attempts", { exact: true }).click();
+  console.log(
+    "PASS capture reused across monitoring visits, camera loss blocks writing and retry restores it",
+  );
   await panel.getByText("Camera on").click();
+  await peer.waitForFunction(() => !window.capture.active);
   await peer.close();
   console.log(
     "PASS two simultaneous live videos, admin exclusivity and candidate access rejection",

@@ -661,6 +661,9 @@ export async function start({ database } = {}) {
               saved: 1,
               locked: 1,
               warnings: 1,
+              focusLoss: 1,
+              blockedImport: 1,
+              largeEdits: 1,
               seen: 1,
               "pending.name": 1,
               "pending.until": 1,
@@ -1182,6 +1185,17 @@ export async function start({ database } = {}) {
             "Session unavailable. Sign in again.",
             401,
           );
+        if (
+          exam.camera &&
+          !exam.end &&
+          (action === "begin" || action === "submit")
+        ) {
+          check(
+            req.body.cameraActive === true,
+            "Enable your camera to continue.",
+            409,
+          );
+        }
         if (a.adminPaused && !exam.end) {
           await attempts.updateOne(guard, { $set: { seen: Date.now() } });
           return {
@@ -1216,6 +1230,11 @@ export async function start({ database } = {}) {
           fields.status = "writing";
           if (!a.began) fields.began = Date.now();
         }
+        function observation(field, reason, time) {
+          fields[field] = (fields[field] ?? a[field] ?? 0) + 1;
+          a.incidents.push({ time, received: Date.now(), reason });
+          fields.incidents = a.incidents.slice(-500);
+        }
         let changed = false;
         for (const e of events) {
           check(Number.isSafeInteger(e.n) && Number.isFinite(e.t));
@@ -1230,6 +1249,16 @@ export async function start({ database } = {}) {
           fields.revision = a.revision = e.n;
           if (exam.end && (e.t >= exam.end || a.cutoffSeen)) {
             fields.cutoffSeen = a.cutoffSeen = true;
+            continue;
+          }
+          if (e.kind === "focusLoss" || e.kind === "blockedImport") {
+            observation(
+              e.kind,
+              e.kind === "focusLoss"
+                ? "Window lost focus for at least 1.5 seconds"
+                : "Paste or drop blocked",
+              e.t,
+            );
             continue;
           }
           if (e.kind === "leave") {
@@ -1271,6 +1300,16 @@ export async function start({ database } = {}) {
               typeof text === "string" && text.length <= 30000,
               "Invalid answer",
             );
+            const size =
+              e.text === undefined
+                ? e.insert.length
+                : text.length - a.answers[e.q].length;
+            if (size >= 120)
+              observation(
+                "largeEdits",
+                "Large edit (" + size + " characters in one change)",
+                e.t,
+              );
             a.answers[e.q] = text;
             fields["answers." + e.q] = text;
             changed = true;
