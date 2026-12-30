@@ -1382,6 +1382,35 @@ function Monitoring({ rows, enabled, phase, toggle, attemptInfo }: any) {
   );
 }
 
+const attemptFlags: Record<string, (a: any) => boolean> = {
+  Warnings: (a) => a.warnings > 0,
+  Locked: (a) => a.locked,
+  "Admin pause": (a) => a.adminPaused,
+  "Camera issue": (a) => a.flags.camera,
+  "No fullscreen": (a) => a.flags.fullscreen,
+  "Focus lost": (a) => a.focusLoss > 0,
+  "Paste/drop blocked": (a) => a.blockedImport > 0,
+  "Large edits": (a) => a.largeEdits > 0,
+  "Late sync": (a) => a.late,
+  "Device request": (a) => !!a.request,
+};
+const hasFlag = (a: any) =>
+  Object.values(attemptFlags).some((check) => check(a));
+const flagOptions: Record<string, (a: any) => boolean> = {
+  Flagged: hasFlag,
+  "No flags": (a) => !hasFlag(a),
+  ...attemptFlags,
+};
+const statusOptions: Record<string, (a: any) => boolean> = {
+  Ready: (a) => a.status === "ready",
+  Writing: (a) => a.status === "writing" && !a.locked && !a.adminPaused,
+  Paused: (a) => a.adminPaused && a.status !== "submitted",
+  Locked: (a) => a.locked && a.status !== "submitted",
+  "Not submitted": (a) => a.status !== "submitted",
+  Submitted: (a) => a.status === "submitted",
+  "Auto-submitted": (a) => a.status === "submitted" && a.auto,
+  "Manually submitted": (a) => a.status === "submitted" && !a.auto,
+};
 function Dashboard({ init }: { init: any }) {
   const [d, setD] = useState(init),
     [detail, show] = useState<any>(),
@@ -1435,6 +1464,24 @@ function Dashboard({ init }: { init: any }) {
     [message, setMessage] = useState(""),
     [sending, busy] = useState(false),
     [search, filter] = useState("");
+  const [presence, setPresence] = useState("All"),
+    [stage, setStage] = useState(""),
+    [flag, setFlag] = useState("");
+  const query = search.trim().toLowerCase();
+  const activeFilters = !!(query || stage || flag || presence !== "All");
+  const matches = rows.filter(
+    (a) =>
+      (presence === "All" || a.online === (presence === "Online")) &&
+      (!stage || statusOptions[stage](a)) &&
+      (!flag || flagOptions[flag](a)) &&
+      (a.name + " " + a.reg).toLowerCase().includes(query),
+  );
+  function clearFilters() {
+    filter("");
+    setPresence("All");
+    setStage("");
+    setFlag("");
+  }
   async function manage(a: any, action: string) {
     busy(true);
     try {
@@ -1561,15 +1608,7 @@ function Dashboard({ init }: { init: any }) {
           {a.flags.camera && <span>{cameraReason(a.flags.cameraReason)}</span>}
           {a.flags.fullscreen && <span>No fullscreen</span>}
           {a.request && <span>Device requested</span>}
-          {!a.focusLoss &&
-            !a.blockedImport &&
-            !a.largeEdits &&
-            !a.locked &&
-            !a.adminPaused &&
-            !a.late &&
-            !a.flags.camera &&
-            !a.flags.fullscreen &&
-            !a.request && <p>No flags</p>}
+          {!hasFlag(a) && <p>No flags</p>}
         </div>
         <div className="actions">
           {a.status !== "submitted" && (
@@ -1806,14 +1845,69 @@ function Dashboard({ init }: { init: any }) {
                   value={search}
                   onChange={(e) => filter(e.target.value)}
                 />
+                <select
+                  aria-label="Attempt status"
+                  value={stage}
+                  onChange={(e) => setStage(e.target.value)}
+                >
+                  <option value="">All statuses</option>
+                  {Object.keys(statusOptions).map((label) => (
+                    <option key={label}>{label}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Attempt flags"
+                  value={flag}
+                  onChange={(e) => setFlag(e.target.value)}
+                >
+                  <option value="">All flags</option>
+                  {Object.keys(flagOptions).map((label) => (
+                    <option key={label}>{label}</option>
+                  ))}
+                </select>
                 {rows.length > 0 && (
                   <button
                     className="light"
-                    disabled={d.phase === "open"}
-                    title="Close the exam before clearing all attempts"
+                    disabled={d.phase === "open" || activeFilters}
+                    title={
+                      activeFilters
+                        ? "Clear filters before deleting all attempts"
+                        : "Close the exam before clearing all attempts"
+                    }
                     onClick={clearAll}
                   >
                     Clear all attempts ({rows.length})
+                  </button>
+                )}
+              </div>
+              <div className="filterBar">
+                <div role="group" aria-label="Connection status">
+                  {["All", "Online", "Offline"].map((label) => (
+                    <button
+                      key={label}
+                      aria-pressed={presence === label}
+                      onClick={() => setPresence(label)}
+                    >
+                      {label}{" "}
+                      <span>
+                        {
+                          rows.filter(
+                            (a) =>
+                              label === "All" ||
+                              a.online === (label === "Online"),
+                          ).length
+                        }
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <span role="status">
+                  Showing {matches.length} of {rows.length}
+                </span>
+                {activeFilters && (
+                  <button className="light" onClick={clearFilters}>
+                    <X size={15} />
+                    Clear filters
                   </button>
                 )}
               </div>
@@ -1826,18 +1920,14 @@ function Dashboard({ init }: { init: any }) {
               </p>
               {!rows.length ? (
                 <p>Candidates will appear here when they sign in.</p>
+              ) : !matches.length ? (
+                <p>No attempts match these filters.</p>
               ) : (
-                rows
-                  .filter((a) =>
-                    (a.name + " " + a.reg)
-                      .toLowerCase()
-                      .includes(search.trim().toLowerCase()),
-                  )
-                  .map((a) => (
-                    <div className="row attempt" key={a.attemptId}>
-                      {attemptInfo(a)}
-                    </div>
-                  ))
+                matches.map((a) => (
+                  <div className="row attempt" key={a.attemptId}>
+                    {attemptInfo(a)}
+                  </div>
+                ))
               )}
             </>
           )}{" "}

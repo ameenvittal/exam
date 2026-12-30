@@ -605,6 +605,31 @@ try {
   assert.equal(await page.inputValue("textarea"), "A saved draft");
   await page.waitForTimeout(1600);
   await panel.getByText("Attempts", { exact: true }).click();
+  const attempts = panel.locator(".row.attempt");
+  await panel.getByLabel("Attempt status").selectOption("Submitted");
+  await panel.locator(".row.attempt").filter({ hasText: "Test 6" }).waitFor();
+  assert.equal(await attempts.count(), 1);
+  await panel.getByLabel("Search attempts").fill("browser");
+  await panel.getByText("No attempts match these filters.").waitFor();
+  await panel.getByLabel("Attempt status").selectOption("Writing");
+  await panel.getByLabel("Attempt flags").selectOption("Focus lost");
+  const presence = panel.getByRole("group", { name: "Connection status" });
+  await presence.getByText("Online", { exact: false }).click();
+  assert.equal(await attempts.count(), 1);
+  await presence.getByText("Offline", { exact: false }).click();
+  assert.equal(await attempts.count(), 0);
+  await panel.setViewportSize({ width: 390, height: 844 });
+  assert.ok(
+    await panel.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await panel.getByText("Clear filters").click();
+  assert.equal(await attempts.count(), 46);
+  await panel.setViewportSize({ width: 1280, height: 800 });
+  console.log(
+    "PASS combined status, presence, flags, search and mobile filter reset",
+  );
   const mobileRow = panel.locator(".attempt").filter({ hasText: "BROWSER" });
   await mobileRow.getByText("Signed in", { exact: true }).waitFor();
   await mobileRow.getByText("Message", { exact: true }).click();

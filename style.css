@@ -940,3 +940,57 @@ input::placeholder {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.attemptTools input {
+  flex: 2 1 260px;
+  min-width: 0;
+}
+.attemptTools select {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 11px 10px;
+  font: inherit;
+  border: 1px solid #ccc;
+  color: #181719;
+  background: white;
+  border-radius: 9px;
+}
+.filterBar,
+.filterBar [role="group"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.filterBar {
+  margin: 14px 0;
+  font-size: 13px;
+  color: #706a69;
+}
+.filterBar [role="group"] {
+  gap: 4px;
+  margin-right: auto;
+}
+.filterBar button {
+  padding: 8px 10px;
+  font-size: 13px;
+  gap: 5px;
+}
+.filterBar [aria-pressed="false"] {
+  color: #4c4444;
+  background: #f6f3f3;
+}
+.filterBar button span {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 550px) {
+  .attemptTools select {
+    flex-basis: 42%;
+    font-size: 14px;
+  }
+  .attemptTools input {
+    flex-basis: 100%;
+  }
+  .filterBar button {
+    padding: 9px 7px;
+  }
+}
