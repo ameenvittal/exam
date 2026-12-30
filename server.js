@@ -447,6 +447,46 @@ export async function start({ database } = {}) {
       session(res, "sid", s);
       return { pending: !!a };
     });
+    const feeds=db.collection("cameraSignals")
+    await feeds.createIndex({expiresAt:1},{expireAfterSeconds:0})
+    const feedKey=(v,a)=>hash([v.key,a._id,a.generation].join(":"))
+    async function candidateView(exam,a){
+      const v=exam.view
+      if(!v?.grid)return viewState(exam,a)
+      if(!exam.camera||v.until<=Date.now()||!activeAdmin(exam,v.owner)||a.status!=="writing")return null
+      const key=feedKey(v,a)
+      const feed=await feeds.findOne({_id:key},{projection:{answer:1,failed:1}})
+      return {grid:true,key,reg:a.reg,description:feed?.answer,failed:feed?.failed}
+    }
+    app.post("/api/monitor",async req=>{
+      const exam=await state()
+      authorize(req,exam)
+      const {room,stop,known}=req.body
+      check(typeof room==="string"&&/^[a-f0-9-]{36}$/.test(room), "Invalid monitoring session",400)
+      const owner=adminHash(req.cookies.admin)
+      const current={...adminFilter(req),"view.owner":owner,"view.room":room}
+      if(stop){
+        await exams.updateOne(current,{$set:{view:null}})
+        return {ok:true}
+      }
+      const now=Date.now()
+      check(exam.camera&&exam.phase==="open","Enable the camera during an open exam.",409)
+      let v=exam.view
+      if(!v||v.until<=now||!activeAdmin(exam,v.owner)||v.room!==room){
+        check(!v||v.until<=now||!activeAdmin(exam,v.owner)||v.owner===owner,"Another admin is using camera monitoring.",409)
+        const prior=v
+        v={grid:true,key:token(),room,owner,until:now+20000}
+        const result=await exams.updateOne({...adminFilter(req),phase:"open",camera:true,...(prior?{"view.key":prior.key}:{view:null})},{$set:{view:v},$push:audit("monitor")})
+        check(result.matchedCount,"Camera state changed. Retrying.",409)
+      }else if(v.until<now+12000){
+        const result=await exams.updateOne({...current,"view.key":v.key},{$set:{"view.until":now+20000}})
+        check(result.matchedCount)
+      }
+      const peers=await attempts.find({exam:id,status:"writing"},{projection:{reg:1,generation:1}}).toArray()
+      const map=new Map(peers.map(a=>[feedKey(v,a),a.reg]))
+      const records=await feeds.find({_id:{$in:[...map.keys()]}},{projection:{offer:1,failed:1,version:1}}).toArray()
+      return {views:records.map(f=>({grid:true,version:f.version,reg:map.get(f._id),key:f._id,failed:f.failed,...(known?.[f._id]===f.version && f.version ? {}:{description:f.offer})}))}
+    })
     function viewState(exam, a) {
       const v = exam.view;
       if (
@@ -503,7 +543,7 @@ export async function start({ database } = {}) {
         );
       return {
         ...publicState(exam, brief),
-        view: viewState(exam, a),
+        view: await candidateView(exam, a),
         student: safe(a),
         questions:
           !brief && exam.phase === "open" && a.status === "writing" && !a.locked
@@ -545,7 +585,7 @@ export async function start({ database } = {}) {
         )
         .toArray();
       if (
-        exam.view &&
+        exam.view && !exam.view.grid &&
         ownsView(req, exam) &&
         exam.view.until > Date.now() &&
         exam.view.until < Date.now() + 12000
@@ -556,7 +596,7 @@ export async function start({ database } = {}) {
         );
       return {
         ...publicState(exam),
-        view: ownsView(req, exam) ? viewState(exam) : null,
+        view: !exam.view?.grid && ownsView(req, exam) ? viewState(exam) : null,
         rows: rows.map(({ pending, _id, ...a }) => ({
           attemptId: _id.toString(),
           ...a,
@@ -642,6 +682,7 @@ export async function start({ database } = {}) {
         predicate.camera = exam.camera;
         Object.assign(fields, { camera: !exam.camera, view: null });
       } else if (action === "watch") {
+        check(!exam.view?.grid || exam.view.until<=Date.now() || !activeAdmin(exam,exam.view.owner) || ownsView(req,exam),"Another admin is monitoring candidates.",409)
         fields.view = null;
         if (!reg) predicate["view.owner"] = adminHash(req.cookies.admin);
         if (reg) {
@@ -724,21 +765,22 @@ export async function start({ database } = {}) {
       check(
         v &&
           exam.camera &&
-          v.key === key &&
+          (v.grid || v.key === key) &&
           v.until > Date.now() &&
           activeAdmin(exam, v.owner),
       );
       const isAdmin = role === "admin";
-      if (isAdmin) {
-        authorize(req, exam);
-        check(ownsView(req, exam));
-      } else {
-        const a = await student(req.cookies.sid, true);
-        check(
-          a.reg === v.reg &&
-            a.generation === v.generation &&
-            a.status === "writing",
-        );
+      if(isAdmin){
+        authorize(req,exam)
+        check(ownsView(req,exam))
+        if(v.grid){
+          check(typeof req.body.reg==="string")
+          const a=await attempts.findOne({exam:id,reg:req.body.reg,status:"writing"},{projection:{generation:1}})
+          check(a&&feedKey(v,a)===key)
+        }
+      }else{
+        const a=await student(req.cookies.sid,true)
+        check(a.status==="writing"&&(v.grid?feedKey(v,a)===key:(a.reg===v.reg&&a.generation===v.generation)))
       }
       if (description || failed) {
         const field = isAdmin ? "answer" : "offer";
@@ -748,6 +790,14 @@ export async function start({ database } = {}) {
               typeof description.sdp === "string" &&
               description.sdp.length < 40000),
         );
+        if(v.grid){
+          const update=failed?{failed:true}:isAdmin?{answer:description}:{offer:description,version:token(),failed:false,answer:null}
+          if(description)update[field]={type:field,sdp:description.sdp}
+          if(isAdmin)check(typeof req.body.version==="string")
+          const saved=await feeds.updateOne({_id:key,...(isAdmin?{version:req.body.version}:{})},{$set:{...update,expiresAt:new Date(Date.now()+8*3600000)}},{upsert:!isAdmin})
+          check(saved.matchedCount||saved.upsertedCount)
+          return {ok:true}
+        }
         const r = await exams.updateOne(
           {
             _id: id,
@@ -903,7 +953,7 @@ export async function start({ database } = {}) {
         if (req.body.compact) delete snapshot.answers;
         return {
           ...publicState(exam, req.body.compact),
-          view: viewState(exam, { ...a, ...fields }),
+          view: await candidateView(exam, { ...a, ...fields }),
           student: snapshot,
         };
       },

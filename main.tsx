@@ -193,7 +193,7 @@ function useCamera(view: any, flag: () => void, admin = false) {
       media: MediaStream | undefined,
       p: RTCPeerConnection | undefined;
     const signal = (body: any) =>
-      api("signal", { key, role: admin ? "admin" : "student", ...body });
+      api("signal", { key, reg:view.reg,version:view.version, role: admin ? "admin" : "student", ...body });
     function close() {
       closed = true;
       media?.getTracks().forEach((t) => t.stop());
@@ -223,17 +223,17 @@ function useCamera(view: any, flag: () => void, admin = false) {
       connection.current = p;
       p.onconnectionstatechange = () => {
         if (p?.connectionState === "failed") failure();
+        if(admin&&!closed)setLive(p?.connectionState==="connected");
       };
       if (admin) {
         p.ontrack = (e) => {
           if (video.current) video.current.srcObject = e.streams[0];
-          setLive(true);
         };
         await p.setRemoteDescription({ type: "offer", sdp: description });
         await p.setLocalDescription(await p.createAnswer());
       } else {
         media = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 480 }, frameRate: { ideal: 12 } },
+          video: view.grid?{width:{ideal:256},height:{ideal:144},frameRate:{ideal:5,max:8}}:{ width: { ideal: 480 }, frameRate: { ideal: 12 } },
           audio: false,
         });
         if (closed) {
@@ -242,7 +242,11 @@ function useCamera(view: any, flag: () => void, admin = false) {
         }
         setLive(true);
         for (const track of media.getTracks()) {
-          p.addTrack(track, media);
+          const sender=p.addTrack(track, media);
+          if(view.grid){
+            const params=sender.getParameters()
+            if(params.encodings?.length){params.encodings[0].maxBitrate=100000;await sender.setParameters(params).catch(()=>{})}
+          }
           track.onended = failure;
         }
         await p.setLocalDescription(await p.createOffer());
@@ -873,6 +877,48 @@ function Roster({ rows, closed, reload, reset }: any) {
   );
 }
 
+function CameraTile({person,view}:any){
+ const {video,live}=useCamera(view,()=>{},true)
+ const status=person.status!=="writing"?person.status:!person.online?"Offline":view?.failed?"Camera unavailable":live?"Live":"Connecting…"
+ return <article className="tile">
+ <video ref={video} muted autoPlay playsInline aria-label={person.name}/>
+ <span className={status==="Live"?"streaming":""}>{status}</span>
+ <b>{person.name}</b><small>{person.reg}{person.locked?" · Locked":""}</small>
+ </article>
+}
+function Monitoring({rows,enabled,phase,toggle}:any){
+ const [feeds,setFeeds]=useState<any>({}),[error,fail]=useState(""),[retry,restart]=useState(0)
+ useEffect(()=>{
+ if(!enabled||phase!=="open")return
+ const room=crypto.randomUUID()
+ let done=false,timer:any,cache:any={}
+ const stop=()=>api("monitor",{room,stop:true}).catch(()=>{})
+ async function refresh(){
+ try{
+ const known=Object.fromEntries(Object.values(cache).map((v:any)=>[v.key,v.version]))
+ const {views}=await api("monitor",{room,known})
+ if(done){void stop();return}
+ const next:any={}
+ for(const v of views){
+ const prev=cache[v.reg]
+ next[v.reg]=prev?.key===v.key&&prev.version===v.version?{...prev,...v}:v
+ }
+ cache=next;setFeeds(next);fail("")
+ }catch(e:any){if(!done)fail(e.message)}
+ if(!done)timer=setTimeout(refresh,2500)
+ }
+ void refresh()
+ return ()=>{done=true;clearTimeout(timer);void stop()}
+ },[enabled,phase,retry])
+ if(phase!=="open")return <p>Live monitoring is available while the exam is open.</p>
+ if(!enabled)return <div><p>Enable cameras to request live video from all candidates who are writing. Audio is off.</p><button onClick={toggle}>Enable cameras</button></div>
+ return <><div className="bar"><h3>Monitoring · {rows.filter((a:any)=>a.status==="writing").length} writing</h3>
+ <button className="light" onClick={()=>{setFeeds({});restart(n=>n+1)}}>Reconnect all</button></div>
+ {error&&<p role="alert">{error}</p>}
+ {!rows.length&&<p>Video tiles will appear here as candidates join.</p>}
+ <div className="cameras">{rows.map((a:any)=><CameraTile key={a.attemptId} person={a} view={a.status==="writing"&&a.online?feeds[a.reg]:null}/>)}</div></>
+}
+
 function Dashboard({ init }: { init: any }) {
   const [d, setD] = useState(init),
     [detail, show] = useState<any>(),
@@ -920,7 +966,7 @@ function Dashboard({ init }: { init: any }) {
     }
   }
   const rows: any[] = d.rows;
-  const [list, setList] = useState(false);
+  const [list, setList] = useState(false),[monitor,monitoring]=useState(false);
   async function reset(a: any) {
     if (
       !confirm(
@@ -1034,19 +1080,20 @@ function Dashboard({ init }: { init: any }) {
         <section className="table">
           <div className="actions">
             <button
-              className={list ? "light" : ""}
-              onClick={() => setList(false)}
+              className={list||monitor ? "light" : ""}
+              onClick={() => {monitoring(false);setList(false)}}
             >
               Attempts
             </button>
             <button
               className={list ? "" : "light"}
-              onClick={() => setList(true)}
+              onClick={() => {monitoring(false);setList(true)}}
             >
               Candidate list
             </button>
+            <button className={monitor?"":"light"} onClick={()=>{watch("");setList(false);monitoring(true)}}><Video/> Monitoring</button>
           </div>
-          {list ? (
+          {monitor?<Monitoring rows={rows} enabled={d.camera} phase={d.phase} toggle={()=>control("camera")}/>:list ? (
             <Roster
               rows={rows}
               closed={d.phase === "ended"}

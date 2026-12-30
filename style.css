@@ -656,3 +656,11 @@ input::placeholder {
 .prompt {
   line-height: 1.55;
 }
+.cameras{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px}
+.tile{position:relative;background:#171519;color:white;border-radius:12px;overflow:hidden;padding-bottom:10px;max-width:440px}
+.tile video{width:100%;display:block;aspect-ratio:16/10;object-fit:cover;margin:0 0 10px;border-radius:0;background:#29272b}
+.tile b,.tile small{display:block;margin:0 12px;overflow-wrap:anywhere}
+.tile small{color:#ddd}
+.tile span{position:absolute;top:8px;left:8px;font-size:12px;background:#121212db;border-radius:6px;padding:4px 8px}
+.tile .streaming{background:#087549}
+@media(max-width:540px){.cameras{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.tile{font-size:13px}}
