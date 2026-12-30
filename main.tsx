@@ -1501,6 +1501,154 @@ function Dashboard({ init }: { init: any }) {
     }
   }
   const [exporting, setExporting] = useState("");
+  function saveFile(bytes: Uint8Array, filename: string, type: string) {
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array(bytes)], {
+        type: type,
+      }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  async function downloadExcel() {
+    if (exporting) return;
+    setExporting("excel");
+    try {
+      const [{ workbook }, { candidates }, snapshot] = await Promise.all([
+        import("./workbook"),
+        api("roster"),
+        api("dashboard"),
+      ]);
+      const all = new Map<string, any>(candidates.map((c: any) => [c.reg, c]));
+      for (const a of snapshot.rows) all.set(a.reg, a);
+      // Older attempts predate stored word counts.
+      const legacy = snapshot.rows.filter(
+        (a: any) => a.saved && a.words == null,
+      );
+      for (let i = 0; i < legacy.length; i += 8) {
+        const batch = await api("export", {
+          ids: legacy.slice(i, i + 8).map((a: any) => a.attemptId),
+        });
+        for (const f of batch.files)
+          all.get(f.reg).words = f.answers
+            .join(" ")
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean).length;
+      }
+      const date = (v?: number) => (v ? new Date(v) : null);
+      const headers = [
+        "Registration code",
+        "Name",
+        "Status",
+        "Word count",
+        "Warnings",
+        "Flags",
+        "Connection",
+        "Signed in (IST)",
+        "Estimated sign-in",
+        "Started (IST)",
+        "Last seen (IST)",
+        "Last saved (IST)",
+        "Submitted (IST)",
+        "Elapsed minutes",
+        "Submission type",
+        "Locked",
+        "Admin paused",
+        "Focus losses",
+        "Blocked paste/drop",
+        "Large edits",
+        "Camera issue",
+        "No fullscreen",
+        "Late sync",
+        "Device request",
+        "Device changes",
+        "Revisions",
+        "Previous closure (IST)",
+        "Exam opened (IST)",
+        "Exam closed (IST)",
+        "Exported (IST)",
+      ];
+      const records = Array.from(all.values(), (a) => {
+        const yes = (v: any) => (v ? "Yes" : "No");
+        const common = [
+          date(snapshot.started),
+          date(snapshot.end),
+          date(snapshot.now),
+        ];
+        if (!a.attemptId)
+          return [
+            a.reg,
+            a.name,
+            "Not joined",
+            0,
+            0,
+            ...Array(headers.length - 5 - common.length).fill(null),
+            ...common,
+          ];
+        const state =
+          a.status === "submitted"
+            ? "Submitted"
+            : a.locked
+              ? "Locked"
+              : a.adminPaused
+                ? "Paused"
+                : a.status === "writing"
+                  ? "Writing"
+                  : "Ready";
+        const flags = Object.keys(attemptFlags)
+          .filter((k) => attemptFlags[k](a))
+          .join(", ");
+        return [
+          a.reg,
+          a.name,
+          state,
+          a.words ?? 0,
+          a.warnings,
+          flags || "None",
+          a.online ? "Online" : "Offline",
+          date(a.login),
+          yes(!a.joined),
+          date(a.began),
+          date(a.seen),
+          date(a.saved),
+          date(a.submitted),
+          Math.max(
+            0,
+            Math.floor(((a.submitted || snapshot.now) - a.login) / 60000),
+          ),
+          a.submitted ? (a.auto ? "Automatic" : "Manual") : null,
+          yes(a.locked),
+          yes(a.adminPaused),
+          a.focusLoss || 0,
+          a.blockedImport || 0,
+          a.largeEdits || 0,
+          a.flags.camera ? cameraReason(a.flags.cameraReason) : "None",
+          yes(a.flags.fullscreen),
+          yes(a.late),
+          yes(a.request),
+          a.generation - 1,
+          a.revision,
+          date(a.lastClosure),
+          ...common,
+        ];
+      });
+      saveFile(
+        workbook(headers, records),
+        "All candidates.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+    } catch (e: any) {
+      alert("Excel download failed. " + e.message);
+    } finally {
+      setExporting("");
+    }
+  }
   async function downloadAnswers(selection: any[], archive = false) {
     if (exporting || !selection.length) return;
     setExporting(archive ? "zip" : selection[0].attemptId);
@@ -1529,18 +1677,11 @@ function Dashboard({ init }: { init: any }) {
       const bytes = archive
         ? (await import("fflate")).zipSync(files, { level: 3 })
         : files[filename];
-      const url = URL.createObjectURL(
-        new Blob([new Uint8Array(bytes)], {
-          type: archive ? "application/zip" : "text/plain;charset=utf-8",
-        }),
+      saveFile(
+        bytes,
+        filename,
+        archive ? "application/zip" : "text/plain;charset=utf-8",
       );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e: any) {
       alert("Download failed. " + e.message);
     } finally {
@@ -1922,6 +2063,17 @@ function Dashboard({ init }: { init: any }) {
                     <option key={label}>{label}</option>
                   ))}
                 </select>
+                <button
+                  className="light"
+                  onClick={downloadExcel}
+                  disabled={!!exporting}
+                  title="Full roster, including candidates who have not joined"
+                >
+                  <Download size={16} />
+                  {exporting === "excel"
+                    ? "Preparing Excel…"
+                    : "Download Excel (all)"}
+                </button>
                 <button
                   disabled={!!exporting || !matches.length}
                   title="One text file per matching candidate, including saved drafts"

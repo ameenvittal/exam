@@ -37,6 +37,7 @@ const seed = await MongoClient.connect(
 const roster = Object.fromEntries(
   Array.from({ length: 45 }, (_, i) => [String(i + 1), "Test " + (i + 1)]),
 );
+roster.UA9999 = "=Sample & <Name>";
 roster.BROWSER = "Mobile student";
 await seed
   .db(database)
@@ -620,6 +621,25 @@ try {
       data: readFileSync(await file.path()),
     };
   };
+  const excel = await fetchDownload(
+    panel.getByText("Download Excel (all)", { exact: true }),
+  );
+  assert.equal(excel.name, "All candidates.xlsx");
+  const sheet = strFromU8(unzipSync(excel.data)["xl/worksheets/sheet1.xml"]);
+  assert.equal(sheet.match(/<row /g).length, 48);
+  assert.ok(
+    sheet.includes("Not joined") &&
+      sheet.includes("=Sample &amp; &lt;Name&gt;") &&
+      !sheet.includes("<f>"),
+  );
+  assert.ok(
+    sheet.includes("Word count") &&
+      sheet.includes("Warnings") &&
+      sheet.includes("Focus lost"),
+  );
+  console.log(
+    "PASS Excel full roster under active filter, unjoined candidate and escaped text",
+  );
   const submittedZip = await fetchDownload(
     panel.getByText("Download ZIP (1)", { exact: true }),
   );
