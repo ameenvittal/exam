@@ -656,58 +656,129 @@ input::placeholder {
 .prompt {
   line-height: 1.55;
 }
+
+.dash:has(.cameras) {
+  max-width: 1760px;
+}
 .cameras {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 16px;
+  align-items: start;
 }
 .tile {
-  position: relative;
-  background: #171519;
-  color: white;
-  border-radius: 12px;
+  border: 1px solid #dedada;
+  border-radius: 14px;
+  background: white;
   overflow: hidden;
-  padding-bottom: 10px;
-  max-width: 440px;
-}
-.tile video {
-  width: 100%;
-  display: block;
-  aspect-ratio: 16/10;
-  object-fit: cover;
-  margin: 0 0 10px;
-  border-radius: 0;
-  background: #29272b;
-}
-.tile b,
-.tile small {
-  display: block;
-  margin: 0 12px;
+  min-width: 0;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
-.tile small {
-  color: #ddd;
+.tile.enlarged {
+  grid-column: 1/-1;
+  max-width: 920px;
+  width: 100%;
+  justify-self: center;
 }
-.tile span {
-  position: absolute;
-  top: 8px;
-  left: 8px;
+.tile .frame,
+.tile .frame:hover {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: #141315;
+  border-radius: 0;
+  aspect-ratio: 4/3;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.tile.enlarged .frame {
+  cursor: zoom-out;
+  max-height: 64vh;
+}
+.tile .frame:focus-visible {
+  outline: 3px solid #137bb5;
+  outline-offset: -4px;
+}
+.tile .frame video {
+  display: block;
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  margin: 0;
+  background: #141315;
+}
+.tileBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+.feedLine,
+.tile .marks {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
   font-size: 12px;
-  background: #121212db;
-  border-radius: 6px;
+}
+.feedLine {
+  justify-content: space-between;
+}
+.feedLine span {
   padding: 4px 8px;
+  background: #f3efed;
+  border-radius: 5px;
 }
-.tile .streaming {
-  background: #087549;
+.feedLine .streaming {
+  background: #daf6e8;
+  color: #12623c;
+  font-weight: bold;
 }
-@media (max-width: 540px) {
-  .cameras {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-  .tile {
-    font-size: 13px;
-  }
+.feedLine button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.tile .identity p {
+  display: inline-block;
+  margin: 0 8px 0 0;
+  font-weight: 600;
+}
+.tile .identity b {
+  display: block;
+  margin-bottom: 4px;
+}
+.tile .marks p {
+  margin: 0;
+  color: #736b6b;
+}
+.tile .timings {
+  border-block: 1px solid #eee;
+  padding: 10px 0;
+  font-size: 13px;
+  gap: 8px 4px;
+}
+.tile .timings dt {
+  font-size: 12px;
+}
+.tile .actions {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.tile .actions button {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.tile .actions button:last-child {
+  background: white;
+  border: 1px solid #efd4d1;
+}
+.overlay {
+  z-index: 10;
+  overflow: auto;
 }
 .attemptTools {
   margin-top: 22px;
@@ -806,5 +877,17 @@ input::placeholder {
   }
   .attempt .timings {
     gap: 8px 4px;
+  }
+}
+.timings dd {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tile .timings {
+  grid-template-columns: repeat(auto-fit, minmax(91px, 1fr));
+}
+@media (max-width: 420px) {
+  .row.attempt .timings {
+    grid-template-columns: repeat(2, 1fr);
   }
 }

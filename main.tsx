@@ -40,7 +40,13 @@ async function api(path: string, body?: any) {
     });
   return d;
 }
-const time = (v: number) => (v ? new Date(v).toLocaleTimeString() : "—");
+const clockFormat = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
+const time = (v: number) => (v ? clockFormat.format(v) : "—");
 function Brand() {
   return (
     <div className="brand">
@@ -1005,7 +1011,16 @@ function Roster({ rows, closed, reload, reset }: any) {
   );
 }
 
-function CameraTile({ person, view }: any) {
+function CameraTile({ person, view, attemptInfo }: any) {
+  const [large, enlarge] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  function toggleSize() {
+    enlarge(!large);
+    requestAnimationFrame(() =>
+      card.current?.scrollIntoView({ block: "nearest" }),
+    );
+  }
+
   const { video, live, direct, issue } = useCamera(view, () => {}, true);
   const status =
     person.status !== "writing"
@@ -1020,18 +1035,34 @@ function CameraTile({ person, view }: any) {
               ? "Connecting · No TURN"
               : "Connecting…";
   return (
-    <article className="tile">
-      <video ref={video} muted autoPlay playsInline aria-label={person.name} />
-      <span className={status === "Live" ? "streaming" : ""}>{status}</span>
-      <b>{person.name}</b>
-      <small>
-        {person.reg}
-        {person.locked ? " · Locked" : ""}
-      </small>
+    <article ref={card} className={"tile attempt" + (large ? " enlarged" : "")}>
+      <button
+        className="frame"
+        aria-label={(large ? "Shrink " : "Enlarge ") + person.name}
+        aria-pressed={large}
+        onClick={toggleSize}
+      >
+        <video
+          ref={video}
+          muted
+          autoPlay
+          playsInline
+          aria-label={person.name}
+        />
+      </button>
+      <div className="tileBody">
+        <div className="feedLine">
+          <span className={status === "Live" ? "streaming" : ""}>{status}</span>
+          <button className="light" onClick={toggleSize}>
+            {large ? "Shrink" : "Enlarge"}
+          </button>
+        </div>
+        {attemptInfo(person, true)}
+      </div>
     </article>
   );
 }
-function Monitoring({ rows, enabled, phase, toggle }: any) {
+function Monitoring({ rows, enabled, phase, toggle, attemptInfo }: any) {
   const [feeds, setFeeds] = useState<any>({}),
     [error, fail] = useState(""),
     [retry, restart] = useState(0);
@@ -1116,6 +1147,7 @@ function Monitoring({ rows, enabled, phase, toggle }: any) {
             <CameraTile
               key={a.attemptId}
               person={a}
+              attemptInfo={attemptInfo}
               view={a.status === "writing" && a.online ? feeds[a.reg] : null}
             />
           ))}
@@ -1240,6 +1272,148 @@ function Dashboard({ init }: { init: any }) {
     } catch (e: any) {
       alert(e.message);
     }
+  }
+  function attemptInfo(a: any, inGrid = false) {
+    return (
+      <>
+        <div className="identity">
+          <b>{a.name}</b>
+          <p>{a.reg}</p>
+          <span className={a.online ? "online" : ""}>
+            {a.online ? "● Online" : "○ Offline"}
+          </span>{" "}
+          ·{" "}
+          {a.status === "submitted"
+            ? a.auto
+              ? "Auto-submitted"
+              : "Submitted"
+            : a.adminPaused
+              ? "Paused"
+              : a.status}
+        </div>
+        <dl className="timings">
+          {[
+            ["Signed in", (a.joined ? "" : "≈ ") + time(a.login)],
+            [
+              "Elapsed",
+              Math.max(
+                0,
+                Math.floor(((a.submitted || d.now) - a.login) / 60000),
+              ) + " min",
+            ],
+            ["Started", time(a.began)],
+            ["Last seen", time(a.seen)],
+            ["Last save", time(a.saved)],
+            ["Submitted", time(a.submitted)],
+            ["Words", a.words ?? (a.saved ? "—" : 0)],
+            ["Revisions", a.revision],
+            ["Device changes", a.generation - 1],
+          ].map(([label, value]) => (
+            <div
+              key={label}
+              title={
+                label === "Signed in"
+                  ? new Date(a.login).toLocaleString("en-US", { hour12: true })
+                  : undefined
+              }
+            >
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="marks">
+          <b>{a.warnings} warnings</b>
+          {a.locked && <span>Locked</span>}
+          {a.adminPaused && <span>Admin pause</span>}
+          {a.late && <span>Late sync</span>}
+          {a.flags.camera && <span>{cameraReason(a.flags.cameraReason)}</span>}
+          {a.flags.fullscreen && <span>No fullscreen</span>}
+          {a.request && <span>Device requested</span>}
+          {!a.locked &&
+            !a.adminPaused &&
+            !a.late &&
+            !a.flags.camera &&
+            !a.flags.fullscreen &&
+            !a.request && <p>No flags</p>}
+        </div>
+        <div className="actions">
+          {a.status !== "submitted" && (
+            <>
+              <button
+                className="light"
+                onClick={() => manage(a, a.adminPaused ? "resume" : "pause")}
+              >
+                {a.adminPaused ? "Resume" : "Pause"}
+              </button>
+              <button
+                className="light"
+                onClick={() => {
+                  compose(a);
+                  setMessage("");
+                }}
+              >
+                Message
+              </button>
+            </>
+          )}
+          {a.request && (
+            <>
+              Request from {a.request}
+              <button onClick={() => control("transfer", a.reg)}>
+                Approve device
+              </button>
+              <button className="light" onClick={() => control("deny", a.reg)}>
+                Deny
+              </button>
+            </>
+          )}
+          {a.locked && a.status !== "submitted" && (
+            <button onClick={() => control("unlock", a.reg)}>
+              <Unlock />
+              Unlock
+            </button>
+          )}
+          {!inGrid &&
+            a.online &&
+            a.cameraReady &&
+            d.camera &&
+            a.status === "writing" && (
+              <button
+                className="light"
+                onClick={() => {
+                  watch(a.reg);
+                  control("watch", a.reg);
+                  window.scrollTo(0, 0);
+                }}
+              >
+                <Video />
+                View
+              </button>
+            )}
+          <button
+            className="light"
+            onClick={async () => {
+              try {
+                show({
+                  ...(await api("review?reg=" + encodeURIComponent(a.reg))),
+                  name: a.name,
+                });
+              } catch (e: any) {
+                fail(e.message);
+              }
+            }}
+          >
+            Review
+          </button>
+          {
+            <button className="light" onClick={() => reset(a)}>
+              Reset attempt
+            </button>
+          }
+        </div>
+      </>
+    );
   }
   return (
     <>
@@ -1375,6 +1549,7 @@ function Dashboard({ init }: { init: any }) {
           </div>
           {monitor ? (
             <Monitoring
+              attemptInfo={attemptInfo}
               rows={rows}
               enabled={d.camera}
               phase={d.phase}
@@ -1426,152 +1601,7 @@ function Dashboard({ init }: { init: any }) {
                   )
                   .map((a) => (
                     <div className="row attempt" key={a.attemptId}>
-                      <div className="identity">
-                        <b>{a.name}</b>
-                        <p>{a.reg}</p>
-                        <span className={a.online ? "online" : ""}>
-                          {a.online ? "● Online" : "○ Offline"}
-                        </span>{" "}
-                        ·{" "}
-                        {a.status === "submitted"
-                          ? a.auto
-                            ? "Auto-submitted"
-                            : "Submitted"
-                          : a.adminPaused
-                            ? "Paused"
-                            : a.status}
-                      </div>
-                      <dl className="timings">
-                        {[
-                          ["Signed in", (a.joined ? "" : "≈ ") + time(a.login)],
-                          [
-                            "Elapsed",
-                            Math.max(
-                              0,
-                              Math.floor(
-                                ((a.submitted || d.now) - a.login) / 60000,
-                              ),
-                            ) + " min",
-                          ],
-                          ["Started", time(a.began)],
-                          ["Last seen", time(a.seen)],
-                          ["Last save", time(a.saved)],
-                          ["Submitted", time(a.submitted)],
-                          ["Words", a.words ?? (a.saved ? "—" : 0)],
-                          ["Revisions", a.revision],
-                          ["Device changes", a.generation - 1],
-                        ].map(([label, value]) => (
-                          <div
-                            key={label}
-                            title={
-                              label === "Signed in"
-                                ? new Date(a.login).toLocaleString()
-                                : undefined
-                            }
-                          >
-                            <dt>{label}</dt>
-                            <dd>{value}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                      <div className="marks">
-                        <b>{a.warnings} warnings</b>
-                        {a.locked && <span>Locked</span>}
-                        {a.adminPaused && <span>Admin pause</span>}
-                        {a.late && <span>Late sync</span>}
-                        {a.flags.camera && (
-                          <span>{cameraReason(a.flags.cameraReason)}</span>
-                        )}
-                        {a.flags.fullscreen && <span>No fullscreen</span>}
-                        {a.request && <span>Device requested</span>}
-                        {!a.locked &&
-                          !a.adminPaused &&
-                          !a.late &&
-                          !a.flags.camera &&
-                          !a.flags.fullscreen &&
-                          !a.request && <p>No flags</p>}
-                      </div>
-                      <div className="actions">
-                        {a.status !== "submitted" && (
-                          <>
-                            <button
-                              className="light"
-                              onClick={() =>
-                                manage(a, a.adminPaused ? "resume" : "pause")
-                              }
-                            >
-                              {a.adminPaused ? "Resume" : "Pause"}
-                            </button>
-                            <button
-                              className="light"
-                              onClick={() => {
-                                compose(a);
-                                setMessage("");
-                              }}
-                            >
-                              Message
-                            </button>
-                          </>
-                        )}
-                        {a.request && (
-                          <>
-                            Request from {a.request}
-                            <button onClick={() => control("transfer", a.reg)}>
-                              Approve device
-                            </button>
-                            <button
-                              className="light"
-                              onClick={() => control("deny", a.reg)}
-                            >
-                              Deny
-                            </button>
-                          </>
-                        )}
-                        {a.locked && a.status !== "submitted" && (
-                          <button onClick={() => control("unlock", a.reg)}>
-                            <Unlock />
-                            Unlock
-                          </button>
-                        )}
-                        {a.online &&
-                          a.cameraReady &&
-                          d.camera &&
-                          a.status === "writing" && (
-                            <button
-                              className="light"
-                              onClick={() => {
-                                watch(a.reg);
-                                control("watch", a.reg);
-                                window.scrollTo(0, 0);
-                              }}
-                            >
-                              <Video />
-                              View
-                            </button>
-                          )}
-                        <button
-                          className="light"
-                          onClick={async () => {
-                            try {
-                              show({
-                                ...(await api(
-                                  "review?reg=" + encodeURIComponent(a.reg),
-                                )),
-                                name: a.name,
-                              });
-                            } catch (e: any) {
-                              fail(e.message);
-                            }
-                          }}
-                        >
-                          Review
-                        </button>
-                        {
-                          <button className="light" onClick={() => reset(a)}>
-                            Reset attempt
-                          </button>
-                        }
-                      </div>
+                      {attemptInfo(a)}
                     </div>
                   ))
               )}

@@ -59,23 +59,32 @@ const testUri = database
   : uri;
 if (database && !testUri.includes("/" + database))
   throw Error("Isolation check failed");
-const app = spawn(
-  process.execPath,
-  ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "4197"],
-  {
-    env: {
-      ...process.env,
-      MONGO_URI: testUri,
-      MONGODB_URI: testUri,
-      TURN_KEY_ID: "",
-      TURN_KEY_API_TOKEN: "",
-      TURN_SECRET: "",
-      TURN_URL: "",
-      NEXT_TELEMETRY_DISABLED: "1",
+const launch = () =>
+  spawn(
+    process.execPath,
+    [
+      "node_modules/next/dist/bin/next",
+      "start",
+      "-H",
+      "127.0.0.1",
+      "-p",
+      "4197",
+    ],
+    {
+      env: {
+        ...process.env,
+        MONGO_URI: testUri,
+        MONGODB_URI: testUri,
+        TURN_KEY_ID: "",
+        TURN_KEY_API_TOKEN: "",
+        TURN_SECRET: "",
+        TURN_URL: "",
+        NEXT_TELEMETRY_DISABLED: "1",
+      },
+      stdio: "inherit",
     },
-    stdio: "inherit",
-  },
-);
+  );
+let app = launch();
 let browser;
 try {
   for (let i = 0; i < 100; i++) {
@@ -243,7 +252,10 @@ try {
   await peer.waitForSelector("textarea");
   await panel.getByRole("button", { name: "Monitoring" }).click();
   await peer.getByText("Camera permission blocked", { exact: true }).waitFor();
-  await panel.getByText("Camera permission blocked", { exact: true }).waitFor();
+  await panel
+    .locator(".feedLine")
+    .getByText("Camera permission blocked", { exact: true })
+    .waitFor();
   await peer.getByText("Retry camera").click();
   console.log("PASS camera permission diagnosis and retry control");
   await panel.waitForFunction(
@@ -253,6 +265,55 @@ try {
       ).length === 2,
     null,
     { timeout: 35000 },
+  );
+  const card = panel.locator(".tile").filter({ hasText: "BROWSER" });
+  await card.getByText("Signed in", { exact: true }).waitFor();
+  assert.match(
+    await card.locator("dd").first().innerText(),
+    /^\d{1,2}:\d{2}:\d{2}\s[AP]M$/,
+  );
+  const feed = card.locator("video");
+  assert.equal(
+    await feed.evaluate((v) => getComputedStyle(v).objectFit),
+    "contain",
+  );
+  assert.ok(
+    await card.evaluate(
+      (c) =>
+        c.querySelector("video").getBoundingClientRect().bottom <=
+        c.querySelector(".tileBody").getBoundingClientRect().top + 1,
+    ),
+  );
+  await card.getByText("Enlarge", { exact: true }).click();
+  await card.getByText("Shrink", { exact: true }).click();
+  await card.getByText("Message", { exact: true }).click();
+  await panel.getByLabel("Private message text").fill("Grid reminder");
+  await panel.getByText("Send message").click();
+  await page.getByText(/Grid reminder/).waitFor();
+  await card.getByText("Review", { exact: true }).click();
+  await panel.getByText("Back", { exact: true }).click();
+  await panel.setViewportSize({ width: 390, height: 844 });
+  assert.ok(
+    await panel.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await panel.setViewportSize({ width: 1280, height: 800 });
+  const stop = once(app, "exit");
+  app.kill();
+  await stop;
+  app = launch();
+  await page.waitForTimeout(6000);
+  assert.equal(await page.inputValue("textarea"), "A saved draft");
+  assert.equal(await page.getByText("Resume exam").count(), 0);
+  assert.equal(
+    (await panel.request.get(origin + "/api/dashboard")).status(),
+    200,
+  );
+  assert.equal((await page.request.get(origin + "/api/me")).status(), 200);
+  assert.ok(await feed.evaluate((v) => v.srcObject?.active));
+  console.log(
+    "PASS full-frame mobile grid, private message, review and active sessions across server restart",
   );
   await call("monitor", { room: crypto.randomUUID() }, first, 403);
   const otherAdmin = (await call("admin-login", { password })).cookie;
