@@ -1190,40 +1190,53 @@ function Roster({ rows, closed, reload, reset }: any) {
                   <b>{name}</b>
                   <span>{reg}</span>
                   <span>{a ? a.status : "Not joined"}</span>
-                  {!closed && (
-                    <div className="actions">
+                  <div className="actions">
+                    {!closed && (
                       <button
                         className="light"
                         onClick={() => setForm({ ...original, action: "edit" })}
                       >
                         Edit
                       </button>
-                      {a ? (
-                        <button className="light" onClick={() => reset(a)}>
-                          Reset attempt
-                        </button>
-                      ) : (
-                        <button
-                          className="light"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                "Remove " +
-                                  name +
-                                  " (" +
-                                  reg +
-                                  ") from the candidate list?",
-                              )
-                            )
-                              void save({ ...original, action: "remove" });
-                          }}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  )}
+                    )}
+                    {a && (
+                      <button className="light" onClick={() => reset(a)}>
+                        Reset attempt
+                      </button>
+                    )}
+                    <button
+                      className="light"
+                      disabled={busy}
+                      onClick={() => {
+                        const label = name + " (" + reg + ")";
+                        if (a) {
+                          const confirmation = prompt(
+                            "Delete " +
+                              label +
+                              " from the candidate list and permanently erase their attempt, answers, submission and device access? This cannot be undone. Type " +
+                              reg +
+                              " to confirm.",
+                          );
+                          if (confirmation !== reg) return;
+                          void save({
+                            ...original,
+                            action: "remove",
+                            attemptId: a.attemptId,
+                            confirmation,
+                          });
+                        } else if (
+                          confirm(
+                            "Delete " +
+                              label +
+                              " from the candidate list? They will no longer be able to sign in.",
+                          )
+                        )
+                          void save({ ...original, action: "remove" });
+                      }}
+                    >
+                      Delete candidate
+                    </button>
+                  </div>
                 </div>
               );
             })}

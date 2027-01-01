@@ -797,6 +797,38 @@ try {
     (await call("me", null, await login(3))).student.status,
     "ready",
   );
+  await control("end");
+  const candidate = (await call("dashboard", null, admin)).rows[0];
+  const deletion = {
+    action: "remove",
+    reg: "3",
+    previous: "3",
+    original: candidate.name,
+    attemptId: candidate.attemptId,
+  };
+  await call("roster", deletion, admin, 400);
+  await call(
+    "roster",
+    { ...deletion, attemptId: "stale", confirmation: "3" },
+    admin,
+    409,
+  );
+  await panel.getByText("Candidate list", { exact: true }).click();
+  const entry = panel
+    .locator(".row")
+    .filter({ has: panel.getByText("3", { exact: true }) });
+  await entry.getByText("submitted", { exact: true }).waitFor();
+  panel.once("dialog", (d) => d.dismiss());
+  await entry.getByText("Delete candidate").click();
+  assert.equal((await call("dashboard", null, admin)).rows.length, 1);
+  panel.once("dialog", (d) => d.accept("3"));
+  await entry.getByText("Delete candidate").click();
+  await entry.waitFor({ state: "detached" });
+  assert.equal((await call("dashboard", null, admin)).rows.length, 0);
+  assert.ok(
+    !(await call("roster", null, admin)).candidates.some((c) => c.reg === "3"),
+  );
+  console.log("PASS closed roster deletion, stale confirmation and cancel");
   console.log(
     "PASS timings, private message, pause, reopen, closed reset, guarded bulk clear and re-entry",
   );

@@ -301,7 +301,9 @@ export async function start({ database } = {}) {
       await mongo.withSession((session) =>
         session.withTransaction(async () => {
           const auth = await exams.updateOne(
-            { ...adminFilter(req), phase: { $ne: "ended" } },
+            removing
+              ? adminFilter(req)
+              : { ...adminFilter(req), phase: { $ne: "ended" } },
             { $push: audit("roster-" + action, reg) },
             { session },
           );
@@ -327,7 +329,30 @@ export async function start({ database } = {}) {
             { exam: id, reg: { $in: adding ? [reg] : [previous, reg] } },
             { session, projection: { _id: 1 } },
           );
-          if (used)
+          if (removing) {
+            check(
+              (req.body.attemptId ?? null) ===
+                (used ? used._id.toString() : null),
+              "Attempt changed. Refresh and try again.",
+              409,
+            );
+            if (used) {
+              check(
+                req.body.confirmation === reg,
+                "Confirm deletion with the registration code.",
+                400,
+              );
+              await attempts.deleteOne(
+                { _id: used._id, exam: id, reg },
+                { session },
+              );
+              await exams.updateOne(
+                { _id: id, "view.reg": reg },
+                { $set: { view: null } },
+                { session },
+              );
+            }
+          } else if (used)
             check(
               !adding && !removing && reg === previous,
               "Reset this candidate’s attempt before changing or removing the code.",
@@ -340,7 +365,7 @@ export async function start({ database } = {}) {
             { $set: { candidates: list } },
             { session, upsert: true },
           );
-          if (used)
+          if (used && !removing)
             await attempts.updateOne(
               { _id: used._id },
               { $set: { name: name.trim() } },

@@ -32,7 +32,7 @@ The elimination round uses a single four-part essay in paper.json. Finish the pr
 
 Student login takes a registration code and shared exam code. The name comes from the private rosters collection. An unknown registration code cannot create an attempt. Access codes are case insensitive, the exam code is case sensitive.
 
-The elimination round copies the practice-01 roster once if it has no roster yet. Attempts stay separate. Check the list in /admin before starting. Under Candidate list, search, add, edit or remove candidates. A joined candidate’s name can be corrected without losing work. Changing their code or removing them requires resetting their attempt first.
+The elimination round copies the practice-01 roster once if it has no roster yet. Attempts stay separate. Check the list in /admin before starting. Under Candidate list, search, add, edit or remove candidates. A joined candidate’s name can be corrected without losing work. Changing an in-use code requires resetting the attempt first. Delete candidate removes their registration even after closure. If they have joined, type their registration code to confirm permanent deletion of their attempt and answers as well.
 
 Reset attempt asks for confirmation and permanently clears that attempt, including submitted work, warnings and device approvals. The registration remains available for fresh sign-in. The admin action log remains. Individual resets also work after closure. Clear all attempts is available while waiting or closed. Type CLEAR followed by a space and the displayed count. This permanently deletes the attempts for the current paper and preserves the roster. A changed list requires a new confirmation.
 
